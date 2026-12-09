@@ -1,5 +1,13 @@
-// Routing Engine for Bengaluru Flood Resilience
+// Routing Engine for Bengaluru Flood Resilience (NIRVANA 2.0)
 import { BENGALURU_HUBS } from "../data/bengaluruData";
+import { fetchSafeRoutes } from "./api";
+
+export const VEHICLE_LABELS = {
+  two_wheeler: { label: "Bike", safeCm: 15, icon: "🏍️" },
+  car: { label: "Car", safeCm: 25, icon: "🚗" },
+  suv: { label: "SUV", safeCm: 40, icon: "🚙" },
+  ambulance: { label: "Ambulance", safeCm: 50, icon: "🚑" },
+};
 
 // Road edges connecting Bengaluru hubs
 export const ROAD_EDGES = [
@@ -362,39 +370,117 @@ function formatRoute(rawRoute, mode, osrmData) {
   };
 }
 
-// Compute routes: standard vs flood-safe
-export async function computeRoutes(startId, endId, activeIncidents = []) {
-  if (startId === endId) return null;
+function formatBackendOption(opt) {
+  if (!opt) return null;
+  const coords = (opt.geometry?.coordinates || []).map(([lon, lat]) => [lat, lon]);
+  const distKm = (opt.total_length_m / 1000).toFixed(1);
+  const durationMins = Math.max(1, Math.round(opt.expected_travel_time_s / 60));
+  const cvarMins = Math.max(durationMins, Math.round(opt.cvar_95_travel_time_s / 60));
+  const riskPct = Math.round((opt.route_failure_prob || 0) * 100);
 
-  const hubsMap = Object.fromEntries(BENGALURU_HUBS.map((h) => [h.id, h]));
-  const startHub = hubsMap[startId];
-  const endHub = hubsMap[endId];
+  const steps = (opt.edges || []).map((e, idx) => ({
+    index: idx,
+    name: e.name || "Main Corridor",
+    distM: Math.round(e.length_m || 500),
+    distKm: ((e.length_m || 500) / 1000).toFixed(1),
+    durationS: Math.round(e.base_travel_time_s || 60),
+    maneuver: idx === 0 ? "depart" : idx === opt.edges.length - 1 ? "arrive" : "turn",
+    modifier: idx % 2 === 0 ? "right" : "left",
+    instruction:
+      idx === 0
+        ? `Head onto ${e.name || "Main Corridor"}`
+        : `Turn ${idx % 2 === 0 ? "right" : "left"} onto ${e.name || "Main Corridor"}`,
+    isProne: (e.failure_prob || 0) >= 0.15,
+    meanDepthCm: e.mean_depth_cm ?? 0,
+  }));
 
+  const mode =
+    opt.option_type === "safest"
+      ? "safe"
+      : opt.option_type === "balanced"
+      ? "balanced"
+      : "standard";
+
+  return {
+    mode,
+    name: opt.label,
+    distanceKm: distKm,
+    durationMins,
+    cvarMins,
+    riskScore: riskPct,
+    safetyConfidencePct: opt.safety_confidence_pct ?? Math.max(0, 100 - riskPct),
+    satisfiesConstraint: opt.satisfies_chance_constraint ?? true,
+    maxDepthCm: Math.round(opt.max_expected_depth_cm ?? 0),
+    maxP95DepthCm: Math.round(opt.max_p95_depth_cm ?? 0),
+    riskLevel: riskPct >= 30 ? "High" : riskPct >= 8 ? "Medium" : "Low",
+    floodedSegments: (opt.edges || [])
+      .filter((e) => (e.failure_prob || 0) >= 0.15)
+      .map((e) => e.name)
+      .filter(Boolean),
+    coordinates: coords,
+    steps,
+  };
+}
+
+// Compute routes using exact startPoint / endPoint { lat, lon, label }
+export async function computeRoutes(
+  startPoint,
+  endPoint,
+  activeIncidents = [],
+  { vehicleType = "car", rainMm = 100, maxFailureProb = 0.05 } = {}
+) {
+  if (!startPoint || !endPoint) return null;
+  if (
+    Math.abs(startPoint.lat - endPoint.lat) < 1e-5 &&
+    Math.abs(startPoint.lon - endPoint.lon) < 1e-5
+  ) {
+    return null;
+  }
+
+  // 1. Try NIRVANA 2.0 Backend (Modules A + C + B) with exact coordinates
+  const backendRes = await fetchSafeRoutes({
+    origin: { lat: startPoint.lat, lon: startPoint.lon },
+    destination: { lat: endPoint.lat, lon: endPoint.lon },
+    vehicleType,
+    rainMm,
+    maxFailureProb,
+  });
+
+  if (backendRes && Array.isArray(backendRes.options) && backendRes.options.length > 0) {
+    const byType = Object.fromEntries(
+      backendRes.options.map((o) => [o.option_type, formatBackendOption(o)])
+    );
+    return {
+      safeRoute: byType.safest || byType.balanced || byType.fastest,
+      balancedRoute: byType.balanced || byType.safest,
+      standardRoute: byType.fastest || byType.balanced,
+      vehicleSafeDepthCm: backendRes.vehicle_safe_depth_cm,
+      fromBackend: true,
+    };
+  }
+
+  // 2. Local Offline Fallback (Dijkstra + OSRM with exact endpoints)
+  const startHub = findNearestHub(startPoint.lat, startPoint.lon);
+  const endHub = findNearestHub(endPoint.lat, endPoint.lon);
   const { adj, incidentPenalties } = buildGraph(activeIncidents);
 
-  // 1. Calculate Standard Route (Fastest / Shortest)
-  const standardPath = dijkstra(adj, startId, endId, (edge) => {
+  const standardPath = dijkstra(adj, startHub.id, endHub.id, (edge) => {
     return (edge.dist / edge.speed) * 60;
   });
 
-  // 2. Calculate Flood-Safe Route (Avoids waterlogged lowlands & reported hazards)
-  const safePath = dijkstra(adj, startId, endId, (edge) => {
+  const safePath = dijkstra(adj, startHub.id, endHub.id, (edge) => {
     const timeMins = (edge.dist / edge.speed) * 60;
     const floodPenalty = edge.risk > 0.5 ? Math.pow(edge.risk, 2.5) * 45 : 0;
     const incidentPenalty = (incidentPenalties[edge.to] || 0) + (incidentPenalties[edge.u] || 0);
     return timeMins + floodPenalty + incidentPenalty;
   });
 
-  // Try real OSRM highway path
-  let osrmSafe = null;
-  let osrmStandard = null;
-  if (startHub && endHub) {
-    // Attempt OSRM driving route
-    osrmSafe = await fetchOSRMRoute(startHub.lat, startHub.lon, endHub.lat, endHub.lon);
-  }
+  const osrmSafe = await fetchOSRMRoute(startPoint.lat, startPoint.lon, endPoint.lat, endPoint.lon);
 
   return {
     safeRoute: formatRoute(safePath, "safe", osrmSafe),
-    standardRoute: formatRoute(standardPath, "standard", osrmStandard),
+    balancedRoute: null,
+    standardRoute: formatRoute(standardPath, "standard", null),
+    fromBackend: false,
   };
 }

@@ -1,8 +1,10 @@
 """
-Pydantic schemas for Crowdsourced / Field Flood Report Ingestion.
+Pydantic schemas for Crowdsourced / Field Flood Report Ingestion & Bayesian Verification.
 """
 
 from __future__ import annotations
+
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -15,6 +17,13 @@ class FieldFloodReportCreate(BaseModel):
     reporter_type: str = Field("citizen", description="citizen | field_team | sensor")
     notes: str | None = Field(None, max_length=500)
     photo_url: str | None = Field(None, max_length=500)
+
+
+class FieldReportVerifyRequest(BaseModel):
+    action: Literal["confirm", "dispute"] = Field(
+        "confirm", description="Whether another user confirms or disputes this report"
+    )
+    verifier_type: str = Field("citizen", description="citizen | field_team | sensor")
 
 
 class FieldFloodReportRecord(BaseModel):
@@ -35,6 +44,14 @@ class FieldFloodReportRecord(BaseModel):
     threshold_rain_mm: float | None = None
     model_agreement: bool = Field(
         description="True if observed flooding (depth_cm >= 15) matches model_flood_predicted"
+    )
+    upvotes: int = Field(1, ge=0, description="Number of confirmations")
+    disputes: int = Field(0, ge=0, description="Number of disputes")
+    credibility_score: float = Field(
+        0.5, ge=0.0, le=1.0, description="Time-decayed Beta-Binomial credibility E[theta|t]"
+    )
+    effective_weight: float = Field(
+        1.0, ge=0.0, description="Time-decayed evidence weight in routing fusion"
     )
 
 

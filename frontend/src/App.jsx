@@ -1,12 +1,11 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import "./App.css";
 import MapComponent from "./components/MapComponent";
-import SearchBar from "./components/SearchBar";
-import DirectionsPanel from "./components/DirectionsPanel";
 import NavigationOverlay from "./components/NavigationOverlay";
 import EmergencyModal from "./components/EmergencyModal";
 import IncidentReportModal from "./components/IncidentReportModal";
 import LayersModal from "./components/LayersModal";
+import AnalyticsPanel from "./components/AnalyticsPanel";
 import {
   BENGALURU_HUBS,
   INITIAL_USER_REPORTS,
@@ -16,217 +15,194 @@ import {
   computeRoutes,
   findNearestHub,
   calculateBearing,
+  VEHICLE_LABELS,
 } from "./utils/routing";
+import { fetchLiveWeather } from "./utils/api";
 import {
-  Navigation,
-  HeartPulse,
+  ArrowUpDown,
+  Activity,
   AlertTriangle,
-  Layers,
+  CloudRain,
   Crosshair,
-  Play,
-  Radio,
   Eye,
+  HeartPulse,
+  Layers,
+  Moon,
+  Radio,
+  Shield,
+  ShieldCheck,
+  Sun,
 } from "lucide-react";
 
 export default function App() {
-  // Theme: light | dark
   const [theme, setTheme] = useState("light");
+  const [userLocation, setUserLocation] = useState({ lat: 12.9172, lon: 77.6229 });
+  const [gpsStatus, setGpsStatus] = useState("My Location");
 
-  // User current location in Bengaluru (Defaults to Silk Board hub)
-  const [userLocation, setUserLocation] = useState({
+  // Exact Start & Drop Coordinates
+  const [startPoint, setStartPoint] = useState({
     lat: 12.9172,
     lon: 77.6229,
+    label: "My Location",
   });
-  const [gpsStatus, setGpsStatus] = useState("Silk Board GPS");
+  const [endPoint, setEndPoint] = useState({
+    lat: 12.9260,
+    lon: 77.6760,
+    label: "Bellandur Ecospace ORR",
+  });
+  const [dropQuery, setDropQuery] = useState("");
+  const [showDropList, setShowDropList] = useState(false);
 
-  // Routing State
-  const [startHubId, setStartHubId] = useState("19"); // Start: Kengeri Bus Terminal
-  const [endHubId, setEndHubId] = useState("8"); // Drop: Bellandur Ecospace
+  // Module A & C Parameters
+  const [vehicleType, setVehicleType] = useState("car");
+  const [rainMm, setRainMm] = useState(100);
+  const [liveRainMm, setLiveRainMm] = useState(0);
+  const [maxFailureProb, setMaxFailureProb] = useState(0.05);
+  const [cvarWeight, setCvarWeight] = useState(0.35);
+
   const [routes, setRoutes] = useState(null);
-  const [selectedRouteType, setSelectedRouteType] = useState("safe"); // 'safe' | 'standard'
+  const [selectedRouteType, setSelectedRouteType] = useState("safe");
   const [navigationActive, setNavigationActive] = useState(false);
-  const [navMode, setNavMode] = useState("preview"); // 'preview' | 'live_gps'
+  const [navMode, setNavMode] = useState("preview");
   const [isRerouted, setIsRerouted] = useState(false);
 
-  // Live GPS Simulation / Preview State
+  // Live Navigation State
   const [navCoordIndex, setNavCoordIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [simSpeed, setSimSpeed] = useState(1);
 
-  // Modals & Panels State
-  const [showDirections, setShowDirections] = useState(false);
+  // Modals & Drawers
   const [showEmergency, setShowEmergency] = useState(false);
   const [showIncidentModal, setShowIncidentModal] = useState(false);
   const [showLayersModal, setShowLayersModal] = useState(false);
+  const [showAnalytics, setShowAnalytics] = useState(false);
 
-  // Map Layers Visibility
   const [visibleLayers, setVisibleLayers] = useState({
+    waterDepth: false,
+    drainage: false,
+    thresholds: false,
     hotspots: true,
     hospitals: true,
     incidents: true,
     lakes: true,
   });
 
-  // Crowdsourced Incidents State
   const [incidents, setIncidents] = useState(INITIAL_USER_REPORTS);
 
-  // Weather State
-  const [weather, setWeather] = useState({
-    temp: 24,
-    summary: "Rain expected in 15m (78%)",
-    rainChance: 78,
-  });
-
-  // Calculate routes whenever start/end or incidents change
-  useEffect(() => {
-    let isMounted = true;
-    computeRoutes(startHubId, endHubId, incidents).then((computed) => {
-      if (isMounted && computed) {
-        setRoutes(computed);
-      }
-    });
-    return () => {
-      isMounted = false;
-    };
-  }, [startHubId, endHubId, incidents]);
-
-  // Set theme attribute
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  // Request browser geolocation once on load
+  // Fetch live Open-Meteo rainfall on mount
+  useEffect(() => {
+    fetchLiveWeather().then((data) => {
+      if (data && typeof data.today_rain_mm === "number") {
+        setLiveRainMm(Math.round(data.today_rain_mm));
+      }
+    });
+  }, []);
+
+  // Recompute routes whenever parameters change
+  useEffect(() => {
+    let mounted = true;
+    computeRoutes(startPoint, endPoint, incidents, {
+      vehicleType,
+      rainMm,
+      maxFailureProb,
+      cvarWeight,
+    }).then((res) => {
+      if (mounted && res) setRoutes(res);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [startPoint, endPoint, incidents, vehicleType, rainMm, maxFailureProb, cvarWeight]);
+
+  // Browser Geolocation
   const requestCurrentLocation = useCallback(() => {
-    if (navigator.geolocation) {
-      setGpsStatus("Locating device...");
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const lat = pos.coords.latitude;
-          const lon = pos.coords.longitude;
-          if (
-            lat >= CITY_BOUNDS.latMin &&
-            lat <= CITY_BOUNDS.latMax &&
-            lon >= CITY_BOUNDS.lonMin &&
-            lon <= CITY_BOUNDS.lonMax
-          ) {
-            setUserLocation({ lat, lon });
-            const near = findNearestHub(lat, lon);
-            setStartHubId(near.id);
-            setGpsStatus(`GPS: ${near.name}`);
-          } else {
-            setGpsStatus("Silk Board, Bengaluru");
-          }
-        },
-        () => {
-          setGpsStatus("Silk Board, Bengaluru");
-        },
-        { enableHighAccuracy: true, timeout: 8000 }
-      );
-    } else {
-      setGpsStatus("Silk Board, Bengaluru");
-    }
+    if (!navigator.geolocation) return;
+    setGpsStatus("Locating...");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude: lat, longitude: lon } = pos.coords;
+        if (
+          lat >= CITY_BOUNDS.latMin &&
+          lat <= CITY_BOUNDS.latMax &&
+          lon >= CITY_BOUNDS.lonMin &&
+          lon <= CITY_BOUNDS.lonMax
+        ) {
+          setUserLocation({ lat, lon });
+          setStartPoint({ lat, lon, label: "My Location" });
+          setGpsStatus("GPS Active");
+        } else {
+          setGpsStatus("Bengaluru GPS");
+        }
+      },
+      () => setGpsStatus("Bengaluru GPS"),
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
   }, []);
 
   useEffect(() => {
     requestCurrentLocation();
   }, [requestCurrentLocation]);
 
-  // Active Route
   const activeRoute =
-    selectedRouteType === "safe" ? routes?.safeRoute : routes?.standardRoute;
+    selectedRouteType === "safe"
+      ? routes?.safeRoute
+      : selectedRouteType === "balanced"
+      ? routes?.balancedRoute || routes?.safeRoute
+      : routes?.standardRoute;
   const alternativeRoute =
-    selectedRouteType === "safe" ? routes?.standardRoute : routes?.safeRoute;
+    selectedRouteType === "standard" ? routes?.safeRoute : routes?.standardRoute;
 
-  // Real-time Device GPS Watcher (When in 'live_gps' mode)
+  // Live GPS Watcher
   useEffect(() => {
-    if (!navigationActive || navMode !== "live_gps") return;
-
-    if (navigator.geolocation) {
-      const watchId = navigator.geolocation.watchPosition(
-        (pos) => {
-          const lat = pos.coords.latitude;
-          const lon = pos.coords.longitude;
-          setUserLocation({ lat, lon });
-        },
-        (err) => {
-          console.warn("GPS watch error:", err);
-        },
-        { enableHighAccuracy: true, maximumAge: 2000, timeout: 5000 }
-      );
-
-      return () => navigator.geolocation.clearWatch(watchId);
-    }
+    if (!navigationActive || navMode !== "live_gps" || !navigator.geolocation) return;
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => setUserLocation({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 5000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
   }, [navigationActive, navMode]);
 
-  // Trip Preview Simulation Loop (When in 'preview' mode)
+  // Preview Drive Loop
   useEffect(() => {
-    if (
-      !navigationActive ||
-      navMode !== "preview" ||
-      isPaused ||
-      !activeRoute?.coordinates
-    )
-      return;
-
+    if (!navigationActive || navMode !== "preview" || isPaused || !activeRoute?.coordinates) return;
     const coords = activeRoute.coordinates;
     if (coords.length < 2) return;
-
     const intervalMs = Math.max(90, Math.round(280 / simSpeed));
     const timer = setInterval(() => {
-      setNavCoordIndex((prev) => {
-        const nextIndex = prev + 1;
-        if (nextIndex >= coords.length) {
-          clearInterval(timer);
-          return prev;
-        }
-        return nextIndex;
-      });
+      setNavCoordIndex((prev) => (prev + 1 >= coords.length ? prev : prev + 1));
     }, intervalMs);
-
     return () => clearInterval(timer);
   }, [navigationActive, navMode, isPaused, simSpeed, activeRoute]);
 
-  // Compute live navigation coordinates, heading, and step instructions
   const coords = activeRoute?.coordinates || [];
   let currCoord, nextCoord, heading, currentStep, distToNextStep, remainingKm, remainingMins, speed;
-
   if (navMode === "live_gps") {
-    // In Live GPS Mode: Static if you are at your desk, moves when you physically move!
     currCoord = [userLocation.lat, userLocation.lon];
-    const destinationCoord = coords[coords.length - 1] || currCoord;
-    nextCoord = coords[1] || destinationCoord;
+    nextCoord = coords[1] || coords[coords.length - 1] || currCoord;
     heading = calculateBearing(currCoord[0], currCoord[1], nextCoord[0], nextCoord[1]);
     currentStep = activeRoute?.steps?.[0] || null;
     distToNextStep = currentStep?.distM || 300;
     remainingKm = activeRoute?.distanceKm || "0";
     remainingMins = activeRoute?.durationMins || 0;
-    speed = 0; // Device is static
+    speed = 0;
   } else {
-    // In Trip Preview Mode: Simulates following the highway path
-    const safeCoordIndex = Math.min(navCoordIndex, Math.max(0, coords.length - 1));
-    currCoord = coords[safeCoordIndex] || [userLocation.lat, userLocation.lon];
-    nextCoord = coords[Math.min(safeCoordIndex + 1, Math.max(0, coords.length - 1))] || currCoord;
+    const idx = Math.min(navCoordIndex, Math.max(0, coords.length - 1));
+    currCoord = coords[idx] || [userLocation.lat, userLocation.lon];
+    nextCoord = coords[Math.min(idx + 1, Math.max(0, coords.length - 1))] || currCoord;
     heading = calculateBearing(currCoord[0], currCoord[1], nextCoord[0], nextCoord[1]);
-
     const totalSteps = activeRoute?.steps?.length || 1;
-    const progressRatio = coords.length > 1 ? safeCoordIndex / (coords.length - 1) : 0;
-    const stepIdx = Math.min(Math.floor(progressRatio * totalSteps), totalSteps - 1);
-    currentStep = activeRoute?.steps?.[stepIdx] || null;
-
-    const totalKm = parseFloat(activeRoute?.distanceKm || "10");
-    remainingKm = Math.max(0, totalKm * (1 - progressRatio)).toFixed(1);
-    remainingMins = Math.max(
-      1,
-      Math.round((activeRoute?.durationMins || 20) * (1 - progressRatio))
-    );
-
+    const ratio = coords.length > 1 ? idx / (coords.length - 1) : 0;
+    const sIdx = Math.min(Math.floor(ratio * totalSteps), totalSteps - 1);
+    currentStep = activeRoute?.steps?.[sIdx] || null;
+    remainingKm = Math.max(0, parseFloat(activeRoute?.distanceKm || "10") * (1 - ratio)).toFixed(1);
+    remainingMins = Math.max(1, Math.round((activeRoute?.durationMins || 20) * (1 - ratio)));
     distToNextStep = currentStep
-      ? Math.max(
-        25,
-        Math.round(
-          (currentStep.distM || 400) * (1 - (progressRatio * totalSteps - stepIdx))
-        )
-      )
+      ? Math.max(25, Math.round((currentStep.distM || 400) * (1 - (ratio * totalSteps - sIdx))))
       : 200;
     speed = Math.round(38 * simSpeed);
   }
@@ -241,62 +217,35 @@ export default function App() {
     remainingMins,
   };
 
-  // Start Navigation Handlers
   const handleStartNavigation = useCallback((mode = "preview") => {
     setNavMode(mode);
     setNavCoordIndex(0);
     setIsPaused(false);
     setNavigationActive(true);
-    setShowDirections(false);
-  }, []);
-
-  const handleExitNavigation = useCallback(() => {
-    setNavigationActive(false);
-    setIsRerouted(false);
-    setNavCoordIndex(0);
-  }, []);
-
-  const handleToggleNavMode = useCallback(() => {
-    setNavMode((prev) => (prev === "preview" ? "live_gps" : "preview"));
-  }, []);
-
-  const handleNextStep = useCallback(() => {
-    if (!activeRoute?.coordinates) return;
-    const stepJump = Math.round(activeRoute.coordinates.length / (activeRoute.steps?.length || 5));
-    setNavCoordIndex((prev) =>
-      Math.min(activeRoute.coordinates.length - 1, prev + stepJump)
-    );
-  }, [activeRoute]);
-
-  const handlePrevStep = useCallback(() => {
-    if (!activeRoute?.coordinates) return;
-    const stepJump = Math.round(activeRoute.coordinates.length / (activeRoute.steps?.length || 5));
-    setNavCoordIndex((prev) => Math.max(0, prev - stepJump));
-  }, [activeRoute]);
-
-  // Handlers wrapped in useCallback
-  const handleSelectHub = useCallback((hub) => {
-    setEndHubId(hub.id);
+    setShowAnalytics(false);
   }, []);
 
   const handleSetDropLocation = useCallback((latlng) => {
-    const nearest = findNearestHub(latlng.lat, latlng.lng);
-    setEndHubId(nearest.id);
+    setEndPoint({
+      lat: latlng.lat,
+      lon: latlng.lng,
+      label: `Drop (${latlng.lat.toFixed(3)}, ${latlng.lng.toFixed(3)})`,
+    });
   }, []);
 
   const handleSetStartLocation = useCallback((latlng) => {
-    const nearest = findNearestHub(latlng.lat, latlng.lng);
-    setStartHubId(nearest.id);
+    setStartPoint({
+      lat: latlng.lat,
+      lon: latlng.lng,
+      label: `Start (${latlng.lat.toFixed(3)}, ${latlng.lng.toFixed(3)})`,
+    });
     setUserLocation({ lat: latlng.lat, lon: latlng.lng });
-    setGpsStatus(`Start: ${nearest.name}`);
   }, []);
 
   const handleSelectHospital = useCallback(
     (hosp) => {
-      const startHub = findNearestHub(userLocation.lat, userLocation.lon);
-      const endHub = findNearestHub(hosp.lat, hosp.lon);
-      setStartHubId(startHub.id);
-      setEndHubId(endHub.id);
+      setStartPoint({ lat: userLocation.lat, lon: userLocation.lon, label: "My Location" });
+      setEndPoint({ lat: hosp.lat, lon: hosp.lon, label: hosp.name });
       setSelectedRouteType("safe");
       setShowEmergency(false);
       handleStartNavigation("preview");
@@ -319,34 +268,27 @@ export default function App() {
       severity: "Critical",
       blocksRoad: true,
     };
-    const updatedIncidents = [newHazard, ...incidents];
-    setIncidents(updatedIncidents);
-
-    const updatedRoutes = await computeRoutes(startHubId, endHubId, updatedIncidents);
-    if (updatedRoutes) {
-      setRoutes(updatedRoutes);
+    const updated = [newHazard, ...incidents];
+    setIncidents(updated);
+    const res = await computeRoutes(startPoint, endPoint, updated, {
+      vehicleType,
+      rainMm,
+      maxFailureProb,
+      cvarWeight,
+    });
+    if (res) {
+      setRoutes(res);
       setSelectedRouteType("safe");
     }
-  }, [incidents, startHubId, endHubId]);
+  }, [incidents, startPoint, endPoint, vehicleType, rainMm, maxFailureProb, cvarWeight]);
 
-  const handleAddIncident = useCallback((newReport) => {
-    setIncidents((prev) => [newReport, ...prev]);
-  }, []);
-
-  const handleUpvoteIncident = useCallback((id) => {
-    setIncidents((prev) =>
-      prev.map((inc) => (inc.id === id ? { ...inc, upvotes: inc.upvotes + 1 } : inc))
-    );
-  }, []);
-
-  const currentHubName =
-    BENGALURU_HUBS.find((h) => h.id === startHubId)?.name || "Current Location";
-  const dropHubName =
-    BENGALURU_HUBS.find((h) => h.id === endHubId)?.name || "Choose Drop Location";
+  const filteredHubs = dropQuery.trim()
+    ? BENGALURU_HUBS.filter((h) => h.name.toLowerCase().includes(dropQuery.toLowerCase())).slice(0, 6)
+    : [];
 
   return (
     <div className="app-container" data-theme={theme}>
-      {/* Fullscreen Map Canvas */}
+      {/* Fullscreen Map */}
       <MapComponent
         theme={theme}
         userLocation={userLocation}
@@ -354,229 +296,309 @@ export default function App() {
         alternativeRoute={alternativeRoute}
         visibleLayers={visibleLayers}
         incidents={incidents}
+        vehicleType={vehicleType}
+        rainMm={rainMm}
         onSelectHospital={handleSelectHospital}
         onSetStartLocation={handleSetStartLocation}
         onSetDropLocation={handleSetDropLocation}
-        onUpvoteIncident={handleUpvoteIncident}
+        onUpvoteIncident={(id) =>
+          setIncidents((prev) =>
+            prev.map((inc) =>
+              inc.id === id
+                ? { ...inc, upvotes: inc.upvotes + 1, credibilityScore: Math.min(0.99, (inc.credibilityScore ?? 0.65) + 0.08) }
+                : inc
+            )
+          )
+        }
         navigationActive={navigationActive}
         navLocation={navLocation}
       />
 
-      {/* Top Floating Search Bar (When not navigating) */}
+      {/* Left Glassmorphic Command Deck */}
       {!navigationActive && (
-        <>
-          <SearchBar
-            onSelectHub={handleSelectHub}
-            onOpenDirections={() => setShowDirections(true)}
-            theme={theme}
-            onToggleTheme={() => setTheme(theme === "light" ? "dark" : "light")}
-            weather={weather}
-          />
+        <aside className="command-deck">
+          <div className="deck-header">
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <span style={{ fontWeight: 700, fontSize: 15, letterSpacing: "-0.02em" }}>
+                  NIRVANA 2.0
+                </span>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 600,
+                    padding: "2px 6px",
+                    borderRadius: 6,
+                    background: "var(--g-blue-subtle)",
+                    color: "var(--g-blue)",
+                  }}
+                >
+                  SCS-CN + CVaR
+                </span>
+              </div>
+              <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
+                Bengaluru Stochastic Flood Navigation
+              </div>
+            </div>
 
-          {/* Quick Action Chips Bar */}
-          <div className="quick-chips-bar">
-            {/* 1-Tap Emergency Button */}
             <button
-              className="chip emergency"
-              onClick={() => setShowEmergency(true)}
-              title="1-Tap Instant Emergency Services (No Typing Needed)"
+              className="search-action-btn"
+              onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+              title="Toggle Theme"
             >
-              <HeartPulse size={16} />
-              Emergency Nearby
-            </button>
-
-            {/* 1-Tap Report Button */}
-            <button
-              className="chip hazard"
-              onClick={() => setShowIncidentModal(true)}
-              title="Report Fallen Tree, Waterlogging or Traffic Disruption"
-            >
-              <AlertTriangle size={16} />
-              Report Disruption
-            </button>
-
-            {/* GPS Recenter / Detect */}
-            <button
-              className="chip"
-              onClick={requestCurrentLocation}
-              title="Auto-detect current GPS location"
-            >
-              <Crosshair size={15} color="var(--g-blue)" />
-              {gpsStatus.slice(0, 24)}
-            </button>
-
-            {/* Route Planner Toggle */}
-            <button
-              className={`chip ${showDirections ? "active" : ""}`}
-              onClick={() => setShowDirections(!showDirections)}
-            >
-              <Navigation size={16} />
-              Route Planner
+              {theme === "dark" ? <Sun size={18} color="#fbbf24" /> : <Moon size={18} />}
             </button>
           </div>
-        </>
-      )}
 
-      {/* Floating Action Buttons (Right Side) */}
-      {!navigationActive && (
-        <div className="fab-container">
-          <button
-            className="fab emergency-fab"
-            onClick={() => setShowEmergency(true)}
-            title="1-Tap Emergency Services Nearby"
-          >
-            <HeartPulse size={24} />
-          </button>
-
-          <button
-            className="fab"
-            onClick={() => setShowIncidentModal(true)}
-            title="Crowdsource Disruption"
-          >
-            <AlertTriangle size={20} color="var(--g-amber)" />
-          </button>
-
-          <button
-            className="fab"
-            onClick={() => setShowLayersModal(!showLayersModal)}
-            title="Toggle Map Layers"
-          >
-            <Layers size={20} />
-          </button>
-
-          <button
-            className="fab"
-            onClick={requestCurrentLocation}
-            title="Detect My Location"
-          >
-            <Crosshair size={20} color="var(--g-blue)" />
-          </button>
-        </div>
-      )}
-
-      {/* Google Maps Route Summary Bar */}
-      {!navigationActive && !showDirections && activeRoute && (
-        <div className="gmaps-route-bar">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-              <span style={{ color: "#1e8e3e", fontWeight: 700 }}>🟢 {currentHubName}</span>
-              <span style={{ color: "var(--text-secondary)" }}>➔</span>
-              <span style={{ color: "#d93025", fontWeight: 700 }}>🔴 {dropHubName}</span>
-            </div>
-            <span
+          <div className="deck-body">
+            {/* Origin & Destination */}
+            <div
               style={{
-                fontSize: 11,
-                fontWeight: 700,
-                color: activeRoute.riskScore === 0 ? "var(--g-green)" : "var(--g-amber)",
-                background:
-                  activeRoute.riskScore === 0 ? "var(--g-green-subtle)" : "var(--g-amber-subtle)",
-                padding: "2px 8px",
-                borderRadius: 6,
+                background: "var(--bg-elevated)",
+                padding: 10,
+                borderRadius: 12,
+                border: "1px solid var(--border-color)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                position: "relative",
               }}
             >
-              {activeRoute.riskScore === 0 ? "✓ Flood-Safe" : `⚠️ Risk ${activeRoute.riskScore}%`}
-            </span>
-          </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#059669", flexShrink: 0 }} />
+                <span style={{ fontSize: 13, fontWeight: 600, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {startPoint.label}
+                </span>
+                <button
+                  onClick={requestCurrentLocation}
+                  className="chip"
+                  style={{ height: 24, fontSize: 11, padding: "0 8px" }}
+                  title="Use live GPS"
+                >
+                  <Crosshair size={11} /> {gpsStatus}
+                </button>
+              </div>
 
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ width: 9, height: 9, borderRadius: "50%", background: "#dc2626", flexShrink: 0 }} />
+                <input
+                  type="text"
+                  placeholder={endPoint.label}
+                  value={dropQuery}
+                  onChange={(e) => {
+                    setDropQuery(e.target.value);
+                    setShowDropList(true);
+                  }}
+                  onFocus={() => setShowDropList(true)}
+                  style={{
+                    flex: 1,
+                    border: "none",
+                    outline: "none",
+                    background: "transparent",
+                    color: "var(--text-primary)",
+                    fontSize: 13,
+                    fontWeight: 500,
+                  }}
+                />
+                <button
+                  onClick={() => {
+                    const t = startPoint;
+                    setStartPoint(endPoint);
+                    setEndPoint(t);
+                  }}
+                  className="search-action-btn"
+                  style={{ padding: 4 }}
+                  title="Swap"
+                >
+                  <ArrowUpDown size={14} />
+                </button>
+              </div>
+
+              {showDropList && filteredHubs.length > 0 && (
+                <div
+                  className="floating-card"
+                  style={{
+                    position: "absolute",
+                    top: "100%",
+                    left: 0,
+                    right: 0,
+                    marginTop: 4,
+                    zIndex: 1020,
+                    maxHeight: 190,
+                    overflowY: "auto",
+                    padding: 4,
+                  }}
+                >
+                  {filteredHubs.map((h) => (
+                    <div
+                      key={h.id}
+                      onClick={() => {
+                        setEndPoint({ lat: h.lat, lon: h.lon, label: h.name });
+                        setDropQuery("");
+                        setShowDropList(false);
+                      }}
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: 8,
+                        cursor: "pointer",
+                        fontSize: 12.5,
+                        display: "flex",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <span>{h.name}</span>
+                      {h.floodProne && <span style={{ color: "var(--g-red)", fontSize: 11 }}>Hotspot</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Vehicle Class */}
             <div>
-              <span style={{ fontSize: 24, fontWeight: 700, color: "var(--g-green)" }}>
-                {activeRoute.durationMins} min
-              </span>
-              <span
-                style={{
-                  fontSize: 14,
-                  fontWeight: 500,
-                  color: "var(--text-secondary)",
-                  marginLeft: 8,
-                }}
-              >
-                ({activeRoute.distanceKm} km)
-              </span>
+              <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 6 }}>
+                VEHICLE WADING LIMIT
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
+                {Object.entries(VEHICLE_LABELS).map(([k, info]) => (
+                  <button
+                    key={k}
+                    onClick={() => setVehicleType(k)}
+                    className={`chip ${vehicleType === k ? "active" : ""}`}
+                    style={{ height: 42, flexDirection: "column", gap: 1, padding: 4, justifyContent: "center" }}
+                  >
+                    <span style={{ fontSize: 12 }}>{info.icon} {info.label}</span>
+                    <span className="mono" style={{ fontSize: 10, opacity: 0.75 }}>{info.safeCm}cm</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* Navigation Launch Buttons */}
-            <div style={{ display: "flex", gap: 8 }}>
-              {/* Trip Preview Drive */}
-              <button
-                className="btn-start-nav"
-                onClick={() => handleStartNavigation("preview")}
-                title="Preview the flood-safe route with simulated drive before leaving"
-              >
-                <Eye size={17} />
-                Preview Drive
-              </button>
+            {/* Rainfall Scenario */}
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 6 }}>
+                <span>RAINFALL SCENARIO</span>
+                <span className="mono" style={{ color: "var(--g-blue)" }}>
+                  <CloudRain size={11} style={{ verticalAlign: "middle" }} /> Live: {liveRainMm}mm
+                </span>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 5 }}>
+                {[
+                  { mm: liveRainMm, label: "Live" },
+                  { mm: 50, label: "50mm" },
+                  { mm: 100, label: "100mm" },
+                  { mm: 150, label: "150mm" },
+                  { mm: 200, label: "200mm" },
+                ].map((r) => (
+                  <button
+                    key={r.label}
+                    onClick={() => setRainMm(r.mm)}
+                    className={`chip ${rainMm === r.mm ? "active" : ""}`}
+                    style={{ justifyContent: "center", fontSize: 11, padding: 0 }}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-              {/* Real-time Device GPS */}
-              <button
-                className="btn-outline"
-                style={{
-                  height: 44,
-                  borderRadius: 24,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-                onClick={() => handleStartNavigation("live_gps")}
-                title="Track your actual physical device via GPS sensors"
-              >
-                <Radio size={15} color="#1a73e8" />
-                Live GPS
-              </button>
+            {/* Route Options */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-secondary)" }}>
+                STOCHASTIC ROUTE OPTIONS (α = {Math.round(maxFailureProb * 100)}%, γ = {cvarWeight})
+              </div>
+              {[
+                { key: "safe", route: routes?.safeRoute, title: "Safest (Chance-Constrained)", Icon: ShieldCheck, color: "var(--g-green)" },
+                { key: "balanced", route: routes?.balancedRoute, title: "Balanced (CVaR-95)", Icon: Shield, color: "var(--g-blue)" },
+                { key: "standard", route: routes?.standardRoute, title: "Fastest (Baseline)", Icon: AlertTriangle, color: "var(--g-red)" },
+              ]
+                .filter((x) => x.route)
+                .map(({ key, route, title, Icon, color }) => (
+                  <div
+                    key={key}
+                    onClick={() => setSelectedRouteType(key)}
+                    className={`route-card ${selectedRouteType === key ? (key === "standard" ? "selected danger" : "selected") : ""}`}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, fontWeight: 700, color }}>
+                        <Icon size={15} /> {title}
+                      </div>
+                      <span className="mono" style={{ fontSize: 11, fontWeight: 700, color }}>
+                        Safe {route.safetyConfidencePct ?? Math.max(0, 100 - route.riskScore)}%
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginTop: 4 }}>
+                      <span style={{ fontSize: 19, fontWeight: 700 }}>{route.durationMins} min</span>
+                      <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>({route.distanceKm} km)</span>
+                    </div>
+                    <div className="mono" style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 3 }}>
+                      Max water: {route.maxDepthCm ?? 0} cm • CVaR-95: {route.cvarMins ?? route.durationMins} min
+                    </div>
+                  </div>
+                ))}
             </div>
           </div>
 
-          <div style={{ display: "flex", gap: 8, marginTop: 2 }}>
-            <button
-              className="btn-outline"
-              style={{ flex: 1, height: 34, fontSize: 12 }}
-              onClick={() =>
-                setSelectedRouteType(selectedRouteType === "safe" ? "standard" : "safe")
-              }
-            >
-              {selectedRouteType === "safe" ? "Compare Direct Route" : "Switch to Safe Route"}
-            </button>
-            <button
-              className="btn-outline"
-              style={{ height: 34, fontSize: 12 }}
-              onClick={() => setShowDirections(true)}
-            >
-              Route Details
-            </button>
-          </div>
+          {/* Footer CTA */}
+          {activeRoute && (
+            <div className="deck-footer" style={{ display: "flex", gap: 8 }}>
+              <button className="btn-primary" style={{ flex: 1 }} onClick={() => handleStartNavigation("preview")}>
+                <Eye size={16} /> Preview Drive
+              </button>
+              <button className="btn-outline" style={{ height: 42, display: "flex", alignItems: "center", gap: 6 }} onClick={() => handleStartNavigation("live_gps")}>
+                <Radio size={15} color="var(--g-blue)" /> Live GPS
+              </button>
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* Top-Right Minimalist Utility Dock */}
+      {!navigationActive && (
+        <div className="utility-dock">
+          <button className="dock-btn sos" onClick={() => setShowEmergency(true)}>
+            <HeartPulse size={15} /> Emergency
+          </button>
+          <button className="dock-btn" onClick={() => setShowIncidentModal(true)}>
+            <AlertTriangle size={15} color="var(--g-amber)" /> Report
+          </button>
+          <button
+            className={`dock-btn ${visibleLayers.waterDepth ? "active" : ""}`}
+            onClick={() => setVisibleLayers((p) => ({ ...p, waterDepth: !p.waterDepth }))}
+          >
+            💧 Water Depth
+          </button>
+          <button
+            className={`dock-btn ${visibleLayers.drainage ? "active" : ""}`}
+            onClick={() => setVisibleLayers((p) => ({ ...p, drainage: !p.drainage }))}
+          >
+            🚰 Drains
+          </button>
+          <button className="dock-btn" onClick={() => setShowLayersModal(!showLayersModal)}>
+            <Layers size={15} /> Layers
+          </button>
+          <button
+            className={`dock-btn ${showAnalytics ? "active" : ""}`}
+            onClick={() => setShowAnalytics(!showAnalytics)}
+          >
+            <Activity size={15} /> Math Console
+          </button>
         </div>
       )}
 
-      {/* Directions & Route Planning Drawer */}
-      {showDirections && !navigationActive && (
-        <DirectionsPanel
-          startHubId={startHubId}
-          endHubId={endHubId}
-          onSelectStart={setStartHubId}
-          onSelectEnd={setEndHubId}
-          onSwap={() => {
-            const temp = startHubId;
-            setStartHubId(endHubId);
-            setEndHubId(temp);
-          }}
-          routes={routes}
-          selectedRouteType={selectedRouteType}
-          onSelectRouteType={setSelectedRouteType}
-          onStartNavigation={() => handleStartNavigation("preview")}
-          onClose={() => setShowDirections(false)}
-        />
-      )}
-
-      {/* Active Navigation Header & Turn-by-Turn Banner */}
+      {/* Active Navigation Overlay */}
       {navigationActive && (
         <NavigationOverlay
           activeRoute={activeRoute}
           navLocation={navLocation}
           navMode={navMode}
-          onToggleNavMode={handleToggleNavMode}
-          onExitNavigation={handleExitNavigation}
+          onToggleNavMode={() => setNavMode((p) => (p === "preview" ? "live_gps" : "preview"))}
+          onExitNavigation={() => {
+            setNavigationActive(false);
+            setIsRerouted(false);
+            setNavCoordIndex(0);
+          }}
           onTriggerReroute={handleTriggerReroute}
           isRerouted={isRerouted}
           isPaused={isPaused}
@@ -584,15 +606,22 @@ export default function App() {
           simSpeed={simSpeed}
           onChangeSimSpeed={() => {
             const speeds = [1, 2, 5];
-            const nextIdx = (speeds.indexOf(simSpeed) + 1) % speeds.length;
-            setSimSpeed(speeds[nextIdx]);
+            setSimSpeed(speeds[(speeds.indexOf(simSpeed) + 1) % speeds.length]);
           }}
-          onNextStep={handleNextStep}
-          onPrevStep={handlePrevStep}
+          onNextStep={() => {
+            if (!activeRoute?.coordinates) return;
+            const jump = Math.round(activeRoute.coordinates.length / (activeRoute.steps?.length || 5));
+            setNavCoordIndex((p) => Math.min(activeRoute.coordinates.length - 1, p + jump));
+          }}
+          onPrevStep={() => {
+            if (!activeRoute?.coordinates) return;
+            const jump = Math.round(activeRoute.coordinates.length / (activeRoute.steps?.length || 5));
+            setNavCoordIndex((p) => Math.max(0, p - jump));
+          }}
         />
       )}
 
-      {/* 1-Tap Emergency Modal */}
+      {/* Modals & Right Analytics Console */}
       {showEmergency && (
         <EmergencyModal
           userLocation={userLocation}
@@ -601,25 +630,55 @@ export default function App() {
         />
       )}
 
-      {/* Crowdsourced Incident Reporting Modal */}
       {showIncidentModal && (
         <IncidentReportModal
           userLocation={userLocation}
           incidents={incidents}
-          onAddIncident={handleAddIncident}
-          onUpvoteIncident={handleUpvoteIncident}
+          rainMm={rainMm}
+          onAddIncident={(rep) => setIncidents((p) => [rep, ...p])}
+          onUpvoteIncident={(id) =>
+            setIncidents((p) =>
+              p.map((inc) =>
+                inc.id === id
+                  ? { ...inc, upvotes: inc.upvotes + 1, credibilityScore: Math.min(0.99, (inc.credibilityScore ?? 0.65) + 0.08) }
+                  : inc
+              )
+            )
+          }
+          onDisputeIncident={(id) =>
+            setIncidents((p) =>
+              p.map((inc) =>
+                inc.id === id
+                  ? { ...inc, disputes: (inc.disputes || 0) + 1, credibilityScore: Math.max(0.15, (inc.credibilityScore ?? 0.65) - 0.14) }
+                  : inc
+              )
+            )
+          }
           onClose={() => setShowIncidentModal(false)}
         />
       )}
 
-      {/* Layers Modal */}
       {showLayersModal && (
         <LayersModal
           visibleLayers={visibleLayers}
-          onToggleLayer={(key) =>
-            setVisibleLayers((prev) => ({ ...prev, [key]: !prev[key] }))
-          }
+          onToggleLayer={(key) => setVisibleLayers((p) => ({ ...p, [key]: !p[key] }))}
           onClose={() => setShowLayersModal(false)}
+        />
+      )}
+
+      {showAnalytics && !navigationActive && (
+        <AnalyticsPanel
+          startPoint={startPoint}
+          endPoint={endPoint}
+          vehicleType={vehicleType}
+          rainMm={rainMm}
+          maxFailureProb={maxFailureProb}
+          onChangeMaxFailureProb={setMaxFailureProb}
+          cvarWeight={cvarWeight}
+          onChangeCvarWeight={setCvarWeight}
+          routes={routes}
+          selectedRouteType={selectedRouteType}
+          onClose={() => setShowAnalytics(false)}
         />
       )}
     </div>

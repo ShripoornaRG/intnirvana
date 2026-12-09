@@ -126,3 +126,78 @@ class CriticalRoadsResponse(BaseModel):
     ranking_factors: list[str] = Field(
         default=["flood_susceptibility", "betweenness_centrality"]
     )
+
+
+# ---------------------------------------------------------------------------
+# Module C: Vehicle-Aware Chance-Constrained & CVaR Safe Routing
+# ---------------------------------------------------------------------------
+
+
+class SafeRouteRequest(BaseModel):
+    origin: LatLon
+    destination: LatLon
+    vehicle_type: Literal["two_wheeler", "car", "suv", "ambulance"] = "car"
+    rain_24h_mm: float = Field(100.0, ge=0.0, le=500.0)
+    antecedent_3day_mm: float = Field(35.0, ge=0.0, le=400.0)
+    max_failure_prob: float = Field(
+        0.05, ge=0.001, le=0.5, description="Chance constraint alpha: max allowed route failure probability"
+    )
+    cvar_weight: float = Field(
+        0.35, ge=0.0, le=1.0, description="Gamma weight on CVaR-95 tail risk vs expected time"
+    )
+    bayesian_fusion: bool = Field(
+        True, description="Fuse Module B verified citizen/field depth reports into passability"
+    )
+
+
+class SafeRouteOption(BaseModel):
+    option_type: Literal["safest", "balanced", "fastest"]
+    label: str
+    geometry: dict[str, Any]
+    total_length_m: float
+    expected_travel_time_s: float
+    cvar_95_travel_time_s: float
+    var_95_travel_time_s: float
+    route_failure_prob: float
+    safety_confidence_pct: float
+    satisfies_chance_constraint: bool
+    max_expected_depth_cm: float
+    max_p95_depth_cm: float
+    node_count: int
+    edges: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SafeRouteResponse(BaseModel):
+    vehicle_type: str
+    vehicle_safe_depth_cm: float
+    rain_24h_mm: float
+    antecedent_3day_mm: float
+    max_failure_prob_alpha: float
+    options: list[SafeRouteOption]
+    recommended_type: Literal["safest", "balanced", "fastest"]
+
+
+class BenchmarkMethodEntry(BaseModel):
+    rain_24h_mm: float
+    method: str
+    total_length_m: float
+    expected_time_min: float
+    cvar_95_time_min: float
+    route_failure_prob_pct: float
+    satisfies_constraint: bool
+    runtime_ms: float
+
+
+class BenchmarkCompareRequest(BaseModel):
+    origin: LatLon
+    destination: LatLon
+    vehicle_type: Literal["two_wheeler", "car", "suv", "ambulance"] = "car"
+    rain_scenarios_mm: list[float] = Field(default=[50.0, 100.0, 150.0, 200.0])
+    max_failure_prob: float = Field(0.05, ge=0.001, le=0.5)
+
+
+class BenchmarkCompareResponse(BaseModel):
+    vehicle_type: str
+    vehicle_safe_depth_cm: float
+    max_failure_prob_alpha: float
+    results: list[BenchmarkMethodEntry]

@@ -2,13 +2,17 @@ import React, { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
-  BENGALURU_HUBS,
   BENGALURU_HOSPITALS,
   FLOOD_HOTSPOTS,
   BENGALURU_LAKES,
   CITY_BOUNDS,
 } from "../data/bengaluruData";
-import { ROAD_EDGES } from "../utils/routing";
+import {
+  fetchThresholdsLayer,
+  fetchDrainageLayer,
+  fetchCityHydrology,
+  fetchHydrologyPoint,
+} from "../utils/api";
 
 function MapComponent({
   theme,
@@ -17,6 +21,8 @@ function MapComponent({
   alternativeRoute,
   visibleLayers,
   incidents,
+  vehicleType = "car",
+  rainMm = 100,
   onSelectHospital,
   onSetStartLocation,
   onSetDropLocation,
@@ -30,20 +36,24 @@ function MapComponent({
   const userMarkerRef = useRef(null);
   const navMarkerRef = useRef(null);
 
-  const streetsGroupRef = useRef(null);
+  const waterDepthGroupRef = useRef(null);
+  const drainageGroupRef = useRef(null);
   const routesGroupRef = useRef(null);
   const hospitalsGroupRef = useRef(null);
   const hotspotsGroupRef = useRef(null);
+  const thresholdsGroupRef = useRef(null);
   const lakesGroupRef = useRef(null);
   const incidentsGroupRef = useRef(null);
 
-  // Store callbacks in refs so effects NEVER re-run when callbacks change
+  // Store callbacks & live query params in refs so effects NEVER tear down map
   const callbacksRef = useRef({});
   callbacksRef.current = {
     onSelectHospital,
     onSetStartLocation,
     onSetDropLocation,
     onUpvoteIncident,
+    vehicleType,
+    rainMm,
   };
 
   // 1. Initialize Map ONCE on mount (Empty dependency array)
@@ -84,35 +94,63 @@ function MapComponent({
     tileLayerRef.current = tiles;
 
     // Create persistent layer groups
-    streetsGroupRef.current = L.layerGroup().addTo(map);
+    thresholdsGroupRef.current = L.layerGroup().addTo(map);
+    waterDepthGroupRef.current = L.layerGroup().addTo(map);
+    drainageGroupRef.current = L.layerGroup().addTo(map);
     routesGroupRef.current = L.layerGroup().addTo(map);
     hospitalsGroupRef.current = L.layerGroup().addTo(map);
     hotspotsGroupRef.current = L.layerGroup().addTo(map);
     lakesGroupRef.current = L.layerGroup().addTo(map);
     incidentsGroupRef.current = L.layerGroup().addTo(map);
 
-    // Interactive Map Click (Pick Start or Drop)
+    // Interactive Map Click (Pick Exact Start/Drop + Live Module A Water Level)
     map.on("click", (e) => {
+      const popupId = `hydro-${Date.now()}`;
       const popupContent = document.createElement("div");
-      popupContent.style.minWidth = "180px";
+      popupContent.style.minWidth = "210px";
       popupContent.innerHTML = `
         <div style="font-size: 13px;">
-          <b style="color: #202124;">📍 Selected Location</b>
-          <div style="font-size: 11px; color: #5f6368; margin-bottom: 8px;">
-            ${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}
+          <b style="color: #202124;">📍 ${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}</b>
+          <div id="${popupId}" style="font-size: 12px; color: #5f6368; margin: 6px 0 8px; padding: 6px 8px; background: rgba(26,115,232,0.06); border-radius: 6px;">
+            Checking water level...
           </div>
           <div style="display: flex; flex-direction: column; gap: 6px;">
-            <button id="btn-set-drop" style="background: #1a73e8; color: white; border: none; padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              🔴 Set as Drop Location
+            <button id="btn-set-drop" style="background: #1a73e8; color: white; border: none; padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600;">
+              Set as Drop Location
             </button>
-            <button id="btn-set-start" style="background: #1e8e3e; color: white; border: none; padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              🟢 Set as Start Location
+            <button id="btn-set-start" style="background: #1e8e3e; color: white; border: none; padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600;">
+              Set as Start Location
             </button>
           </div>
         </div>
       `;
 
-      const popup = L.popup().setLatLng(e.latlng).setContent(popupContent).openOn(map);
+      L.popup().setLatLng(e.latlng).setContent(popupContent).openOn(map);
+
+      fetchHydrologyPoint({
+        lat: e.latlng.lat,
+        lon: e.latlng.lng,
+        rainMm: callbacksRef.current.rainMm || 100,
+        vehicleType: callbacksRef.current.vehicleType || "car",
+      }).then((h) => {
+        const box = document.getElementById(popupId);
+        if (!box) return;
+        if (!h) {
+          box.innerHTML = `💧 Water level data unavailable offline`;
+          return;
+        }
+        const failPct = Math.round((h.selected_vehicle_fail_prob || 0) * 100);
+        const depthColor = h.fused_mean_depth_cm >= 25 ? "#d93025" : h.fused_mean_depth_cm >= 12 ? "#e37400" : "#1e8e3e";
+        box.innerHTML = `
+          <div><b>${h.zone}</b> (${h.cell_id})</div>
+          <div style="color:${depthColor}; font-weight:700; margin-top:2px;">
+            💧 Est. Water: ${h.fused_mean_depth_cm} cm (max ${h.p95_depth_cm} cm)
+          </div>
+          <div style="font-size:11px; margin-top:2px;">
+            Drain Cap: ${h.effective_drain_cap_mm_hr} mm/hr • Risk (${h.selected_vehicle}): ${failPct}%
+          </div>
+        `;
+      });
 
       setTimeout(() => {
         const btnDrop = document.getElementById("btn-set-drop");
@@ -163,55 +201,68 @@ function MapComponent({
     }
   }, [theme]);
 
-  // 3. Render Bengaluru Street & Arterial Network
+  // 3a. Module A: Water Depth Layer (live SCS-CN + LogNormal street ponding)
   useEffect(() => {
-    const group = streetsGroupRef.current;
+    const group = waterDepthGroupRef.current;
     if (!group) return;
     group.clearLayers();
+    if (!visibleLayers.waterDepth) return;
 
-    const hubsMap = Object.fromEntries(BENGALURU_HUBS.map((h) => [h.id, h]));
+    let cancelled = false;
+    fetchCityHydrology({ rainMm, vehicleType }).then((res) => {
+      if (cancelled || !res?.top_cells) return;
+      for (const cell of res.top_cells) {
+        const d = cell.fused_mean_depth_cm || 0;
+        const color = d >= 25 ? "#d93025" : d >= 12 ? "#f29900" : "#1a73e8";
+        const circle = L.circle([cell.lat, cell.lon], {
+          radius: 520,
+          color,
+          weight: 1,
+          fillColor: color,
+          fillOpacity: d >= 25 ? 0.30 : 0.18,
+        }).addTo(group);
+        circle.bindTooltip(
+          `<b>${cell.zone}</b> (${cell.cell_id})<br/>💧 Est. Water: <b>${d} cm</b> (p95: ${cell.p95_depth_cm} cm)<br/>Unsafe prob: ${Math.round((cell.fail_prob || 0) * 100)}%`,
+          { sticky: true }
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleLayers.waterDepth, rainMm, vehicleType]);
 
-    for (const edge of ROAD_EDGES) {
-      const u = hubsMap[edge.u];
-      const v = hubsMap[edge.v];
-      if (!u || !v) continue;
+  // 3b. ML Drainage Dataset Layer (22,045 OSM storm drains)
+  useEffect(() => {
+    const group = drainageGroupRef.current;
+    if (!group) return;
+    group.clearLayers();
+    if (!visibleLayers.drainage) return;
 
-      const isHighRisk = edge.risk >= 0.65;
-      const roadColor = isHighRisk ? "#d93025" : theme === "dark" ? "#4a5568" : "#94a3b8";
-
-      const line = L.polyline(
-        [
-          [u.lat, u.lon],
-          [v.lat, v.lon],
-        ],
-        {
-          color: roadColor,
-          weight: isHighRisk ? 4 : 2.5,
-          opacity: isHighRisk ? 0.75 : 0.45,
-          dashArray: isHighRisk ? "6, 6" : undefined,
-        }
-      ).addTo(group);
-
-      line.bindTooltip(
-        `<b>${edge.name}</b><br/>${edge.dist} km • ${isHighRisk ? "⚠️ Flood Hazard Zone" : "Corridor"}`,
-        { sticky: true }
-      );
-    }
-
-    for (const hub of BENGALURU_HUBS) {
-      const circle = L.circleMarker([hub.lat, hub.lon], {
-        radius: hub.floodProne ? 5 : 4,
-        color: hub.floodProne ? "#d93025" : "#1a73e8",
-        fillColor: hub.floodProne ? "#f28b82" : "#8ab4f8",
-        fillOpacity: 0.8,
-        weight: 1.5,
-      }).addTo(group);
-
-      circle.bindTooltip(`<b>${hub.name}</b>${hub.floodProne ? " ⚠️ (Flood Prone)" : ""}`, {
-        direction: "top",
-      });
-    }
-  }, [theme]);
+    let cancelled = false;
+    fetchDrainageLayer(400).then((geojson) => {
+      if (cancelled || !geojson?.features) return;
+      for (const feat of geojson.features) {
+        const coords = (feat.geometry?.coordinates || []).map(([lon, lat]) => [lat, lon]);
+        if (coords.length < 2) continue;
+        const silt = feat.properties?.silt_index ?? 0.25;
+        const choke = feat.properties?.is_choke_point;
+        const color = choke || silt >= 0.45 ? "#d93025" : "#0288d1";
+        const line = L.polyline(coords, {
+          color,
+          weight: feat.properties?.drain_type === "primary" ? 3 : 1.8,
+          opacity: 0.72,
+        }).addTo(group);
+        line.bindTooltip(
+          `<b>${feat.properties?.drain_type || "Drain"}</b> • ${feat.properties?.zone || ""}<br/>Cap: ${feat.properties?.capacity_m3s ?? "-"} m³/s • Silt: ${Math.round(silt * 100)}%`,
+          { sticky: true }
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleLayers.drainage]);
 
   // 4. User Location Marker (When not actively navigating)
   useEffect(() => {
@@ -414,6 +465,41 @@ function MapComponent({
       `);
     }
   }, [visibleLayers.hotspots]);
+
+  // 8b. Rain Thresholds Layer (from backend /api/v1/threshold/layer)
+  useEffect(() => {
+    const group = thresholdsGroupRef.current;
+    if (!group) return;
+    group.clearLayers();
+
+    if (!visibleLayers.thresholds) return;
+
+    let cancelled = false;
+    fetchThresholdsLayer().then((geojson) => {
+      if (cancelled || !geojson?.features) return;
+      for (const feat of geojson.features) {
+        const band = feat.properties?.vulnerability_band || "Low";
+        if (band === "Very Low" || band === "Low") continue; // Highlight vulnerable cells cleanly
+        const coords = (feat.geometry?.coordinates?.[0] || []).map(([lon, lat]) => [lat, lon]);
+        if (coords.length < 3) continue;
+        const fill =
+          band === "Critical" ? "#d93025" : band === "High" ? "#f29900" : "#fbbc04";
+        const poly = L.polygon(coords, {
+          color: fill,
+          weight: 0.7,
+          fillColor: fill,
+          fillOpacity: band === "Critical" ? 0.28 : 0.18,
+        }).addTo(group);
+        poly.bindTooltip(
+          `<b>${feat.properties.zone}</b> (${feat.properties.cell_id})<br/>Floods above <b>${feat.properties.threshold_rain_mm} mm</b> rain<br/>Drain cap: ${feat.properties.effective_capacity_mm_hr} mm/hr`,
+          { sticky: true }
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleLayers.thresholds]);
 
   // 9. Lakes Layer
   useEffect(() => {

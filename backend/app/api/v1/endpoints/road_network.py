@@ -16,13 +16,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import require_data_admin
 from app.core.database import get_db
 from app.schemas.road_network import (
+    BenchmarkCompareRequest,
+    BenchmarkCompareResponse,
     GraphBuildRequest,
     GraphSummaryResponse,
     RouteRequest,
     RouteResponse,
     RoadSegmentResponse,
     CriticalRoadsResponse,
+    SafeRouteRequest,
+    SafeRouteResponse,
 )
+from app.services.chance_routing_service import ChanceRoutingService
 from app.services.road_network_service import RoadNetworkService
 
 router = APIRouter()
@@ -91,6 +96,44 @@ async def calculate_route(
     result = await service.calculate_route(body)
     if result is None:
         raise HTTPException(status_code=404, detail="No route found between the given points.")
+    return result
+
+
+@router.post(
+    "/safe-route",
+    response_model=SafeRouteResponse,
+    summary="Vehicle-aware chance-constrained & CVaR safe routing (Module C)",
+)
+async def calculate_safe_route(
+    body: SafeRouteRequest,
+    db: AsyncSession = Depends(get_db),
+) -> SafeRouteResponse:
+    """
+    Compute 3 Pareto-meaningful route options (Safest, Balanced CVaR, Fastest)
+    using Module A probabilistic SCS-CN ponding depth, Module B Bayesian report
+    fusion, and vehicle-specific wading-depth chance constraints.
+    """
+    service = ChanceRoutingService(db)
+    result = await service.compute_safe_routes(body)
+    if result is None:
+        raise HTTPException(status_code=404, detail="No safe route found between the given points.")
+    return result
+
+
+@router.post(
+    "/compare-methods",
+    response_model=BenchmarkCompareResponse,
+    summary="Benchmark Dijkstra vs Risk-Weighted vs Chance-Constrained CVaR",
+)
+async def compare_routing_methods(
+    body: BenchmarkCompareRequest,
+    db: AsyncSession = Depends(get_db),
+) -> BenchmarkCompareResponse:
+    """Compare baseline and proposed probabilistic routing across rainfall scenarios."""
+    service = ChanceRoutingService(db)
+    result = await service.compare_methods(body)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Could not benchmark given coordinates.")
     return result
 
 

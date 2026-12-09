@@ -17,6 +17,7 @@ from app.schemas.field_reports import (
     FieldFloodReportCreate,
     FieldFloodReportListResponse,
     FieldFloodReportRecord,
+    FieldReportVerifyRequest,
 )
 from app.services.field_report_service import field_report_service
 from app.services.reports_service import ReportsService
@@ -132,6 +133,22 @@ async def list_field_reports(
     Return submitted field flood observations along with the model agreement rate.
     """
     return field_report_service.list_reports(zone=zone, limit=limit)
+
+
+@router.post(
+    "/{report_id}/verify",
+    response_model=FieldFloodReportRecord,
+    summary="Confirm or dispute a field flood report (Bayesian credibility update)",
+)
+async def verify_field_report(
+    report_id: str,
+    body: FieldReportVerifyRequest,
+) -> FieldFloodReportRecord:
+    """Apply a community or field-team confirmation/dispute and update Beta-Binomial trust."""
+    updated = field_report_service.verify_report(report_id, body)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Field report not found.")
+    return updated
 
 
 @router.get(

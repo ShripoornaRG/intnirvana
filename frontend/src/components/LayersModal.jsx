@@ -3,10 +3,13 @@ import { Layers, X } from "lucide-react";
 
 export default function LayersModal({ visibleLayers, onToggleLayer, onClose }) {
   const layerOptions = [
-    { key: "hotspots", label: "Flood Hotspots", desc: "40 BBMP/KSNDMC waterlogged spots", icon: "⚠️" },
+    { key: "waterDepth", label: "Water Depth (Module A)", desc: "Est. street water level (cm) & vehicle risk", icon: "🌊" },
+    { key: "drainage", label: "Drainage Network (ML)", desc: "OSM storm drains, silt & choke points", icon: "🚰" },
+    { key: "thresholds", label: "Rain Thresholds", desc: "Critical rain mm per zone", icon: "🌧️" },
+    { key: "hotspots", label: "Flood Hotspots", desc: "Waterlogged underpasses & choke points", icon: "⚠️" },
     { key: "hospitals", label: "Emergency Hospitals", desc: "16 major trauma & medical centers", icon: "🏥" },
-    { key: "incidents", label: "Crowdsourced Reports", desc: "Fallen trees, waterlogging & blocks", icon: "🚧" },
-    { key: "lakes", label: "Lakes & Water Bodies", desc: "Bellandur, Varthur, Hebbal lake basins", icon: "💧" },
+    { key: "incidents", label: "Crowdsourced Reports", desc: "Citizen reports with Bayesian trust", icon: "🚧" },
+    { key: "lakes", label: "Lakes & Water Bodies", desc: "Bellandur, Varthur, Hebbal basins", icon: "💧" },
   ];
 
   return (

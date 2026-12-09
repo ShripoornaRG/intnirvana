@@ -1,22 +1,26 @@
 import React, { useState } from "react";
-import { X, AlertCircle, ThumbsUp, PlusCircle, CheckCircle2 } from "lucide-react";
+import { X, ThumbsUp, ThumbsDown, PlusCircle, CheckCircle2 } from "lucide-react";
 import { BENGALURU_HUBS } from "../data/bengaluruData";
+import { submitFieldReport, verifyFieldReport } from "../utils/api";
 
 export default function IncidentReportModal({
   userLocation,
   incidents,
+  rainMm = 100,
   onAddIncident,
   onUpvoteIncident,
+  onDisputeIncident,
   onClose,
 }) {
   const [activeTab, setActiveTab] = useState("report"); // 'report' | 'active'
   const [incidentType, setIncidentType] = useState("tree");
+  const [depthCm, setDepthCm] = useState(30);
   const [title, setTitle] = useState("");
   const [selectedHubId, setSelectedHubId] = useState(BENGALURU_HUBS[0].id);
   const [useCurrentLoc, setUseCurrentLoc] = useState(true);
   const [submitted, setSubmitted] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const chosenHub = BENGALURU_HUBS.find((h) => h.id === selectedHubId);
     const lat = useCurrentLoc ? userLocation.lat : chosenHub.lat;
@@ -29,22 +33,40 @@ export default function IncidentReportModal({
       incidentType === "tree"
         ? "Fallen Tree Blocking Road"
         : incidentType === "flood"
-        ? "Waterlogging (> 2ft) Submerged Road"
+        ? `Waterlogging (~${depthCm} cm) on Road`
         : incidentType === "drain"
         ? "Overflowing Stormwater Drain"
         : "Road Disruption & Traffic Gridlock";
 
+    const reportDepth = incidentType === "flood" || incidentType === "drain" ? depthCm : 35;
+
+    // Submit to backend Module B Bayesian service
+    const backendRecord = await submitFieldReport({
+      lat,
+      lon,
+      depthCm: reportDepth,
+      rainMm,
+      notes: title.trim() || defaultTitle,
+    });
+
     const newReport = {
-      id: `rep-${Date.now()}`,
+      id: backendRecord?.report_id || `rep-${Date.now()}`,
+      backendId: backendRecord?.report_id || null,
       type: incidentType,
       title: title.trim() || defaultTitle,
       locationName,
       lat,
       lon,
+      depthCm: reportDepth,
       reportedAt: "Just now",
-      upvotes: 1,
-      status: "Verified by Citizen",
-      severity: incidentType === "flood" ? "Critical" : "High",
+      upvotes: backendRecord?.upvotes ?? 1,
+      disputes: backendRecord?.disputes ?? 0,
+      credibilityScore: backendRecord?.credibility_score ?? 0.65,
+      status:
+        (backendRecord?.credibility_score ?? 0.65) >= 0.7
+          ? "Verified Hazard"
+          : "Active Report",
+      severity: reportDepth >= 30 || incidentType === "flood" ? "Critical" : "High",
       blocksRoad: true,
     };
 
@@ -52,7 +74,7 @@ export default function IncidentReportModal({
     setSubmitted(true);
     setTimeout(() => {
       onClose();
-    }, 1200);
+    }, 1100);
   };
 
   return (
@@ -243,6 +265,32 @@ export default function IncidentReportModal({
                   )}
                 </div>
 
+                {/* Water Depth (for Waterlogging / Drain) */}
+                {(incidentType === "flood" || incidentType === "drain") && (
+                  <div>
+                    <label style={{ fontSize: 13, fontWeight: 600, display: "block", marginBottom: 6 }}>
+                      Water Depth
+                    </label>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+                      {[
+                        { cm: 12, label: "Ankle (~12cm)" },
+                        { cm: 30, label: "Knee (~30cm)" },
+                        { cm: 50, label: "Deep (~50cm+)" },
+                      ].map((d) => (
+                        <button
+                          type="button"
+                          key={d.cm}
+                          onClick={() => setDepthCm(d.cm)}
+                          className={`chip ${depthCm === d.cm ? "active" : ""}`}
+                          style={{ height: 32, fontSize: 12, justifyContent: "center" }}
+                        >
+                          {d.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Optional Note */}
                 <div>
                   <label style={{ fontSize: 13, fontWeight: 600, display: "block", marginBottom: 6 }}>
@@ -311,25 +359,56 @@ export default function IncidentReportModal({
                   </span>
                 </div>
 
-                <div style={{ marginTop: 10, display: "flex", justifyContent: "flex-end" }}>
-                  <button
-                    onClick={() => onUpvoteIncident(inc.id)}
-                    style={{
-                      background: "var(--g-green-subtle)",
-                      color: "var(--g-green)",
-                      border: "1px solid var(--g-green)",
-                      borderRadius: 16,
-                      padding: "4px 12px",
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: "pointer",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 4,
-                    }}
-                  >
-                    <ThumbsUp size={12} /> Confirm ({inc.upvotes})
-                  </button>
+                <div style={{ marginTop: 10, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: "var(--g-blue)" }}>
+                    Trust: {Math.round((inc.credibilityScore ?? 0.72) * 100)}%
+                  </span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      onClick={async () => {
+                        if (inc.backendId) await verifyFieldReport(inc.backendId, "confirm");
+                        onUpvoteIncident(inc.id);
+                      }}
+                      style={{
+                        background: "var(--g-green-subtle)",
+                        color: "var(--g-green)",
+                        border: "1px solid var(--g-green)",
+                        borderRadius: 16,
+                        padding: "4px 10px",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                    >
+                      <ThumbsUp size={12} /> Confirm ({inc.upvotes})
+                    </button>
+                    {onDisputeIncident && (
+                      <button
+                        onClick={async () => {
+                          if (inc.backendId) await verifyFieldReport(inc.backendId, "dispute");
+                          onDisputeIncident(inc.id);
+                        }}
+                        style={{
+                          background: "var(--bg-surface)",
+                          color: "var(--text-secondary)",
+                          border: "1px solid var(--border-color)",
+                          borderRadius: 16,
+                          padding: "4px 10px",
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 4,
+                        }}
+                      >
+                        <ThumbsDown size={12} /> Cleared
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}

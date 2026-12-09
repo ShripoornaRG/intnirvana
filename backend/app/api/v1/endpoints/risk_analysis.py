@@ -156,3 +156,37 @@ async def get_return_period(
     counts with the model's rainfall threshold exceedance probability.
     """
     return risk_analysis_service.return_period(zone=zone, top_n=top_n)
+
+
+@router.get(
+    "/hydrology-depth",
+    summary="Probabilistic SCS-CN ponding depth & vehicle passability (Module A)",
+)
+async def get_hydrology_depth(
+    lat: Annotated[float | None, Query(ge=-90, le=90, description="Optional point latitude")] = None,
+    lon: Annotated[float | None, Query(ge=-180, le=180, description="Optional point longitude")] = None,
+    rain_24h_mm: Annotated[float, Query(ge=0.0, le=500.0)] = 100.0,
+    antecedent_3day_mm: Annotated[float, Query(ge=0.0, le=400.0)] = 35.0,
+    vehicle_type: Annotated[str, Query(pattern="^(two_wheeler|car|suv|ambulance)$")] = "car",
+    zone: Annotated[str | None, Query(description="Optional BBMP zone filter")] = None,
+) -> dict:
+    """
+    Return Module A Log-Normal street ponding depth estimates and vehicle failure
+    probabilities for a specific coordinate or city-wide grid summary.
+    """
+    from app.services.hydrology_service import hydrology_service
+
+    if lat is not None and lon is not None:
+        return hydrology_service.assess_point(
+            lat=lat,
+            lon=lon,
+            rain_24h_mm=rain_24h_mm,
+            antecedent_3day_mm=antecedent_3day_mm,
+            vehicle_type=vehicle_type,
+        )
+    return hydrology_service.city_depth_summary(
+        rain_24h_mm=rain_24h_mm,
+        antecedent_3day_mm=antecedent_3day_mm,
+        vehicle_type=vehicle_type,
+        zone=zone,
+    )
