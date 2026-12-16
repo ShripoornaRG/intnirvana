@@ -46,15 +46,24 @@ function MapComponent({
   const incidentsGroupRef = useRef(null);
 
   // Store callbacks & live query params in refs so effects NEVER tear down map
-  const callbacksRef = useRef({});
-  callbacksRef.current = {
+  const callbacksRef = useRef({
     onSelectHospital,
     onSetStartLocation,
     onSetDropLocation,
     onUpvoteIncident,
     vehicleType,
     rainMm,
-  };
+  });
+  useEffect(() => {
+    callbacksRef.current = {
+      onSelectHospital,
+      onSetStartLocation,
+      onSetDropLocation,
+      onUpvoteIncident,
+      vehicleType,
+      rainMm,
+    };
+  }, [onSelectHospital, onSetStartLocation, onSetDropLocation, onUpvoteIncident, vehicleType, rainMm]);
 
   // 1. Initialize Map ONCE on mount (Empty dependency array)
   useEffect(() => {
@@ -232,7 +241,7 @@ function MapComponent({
     };
   }, [visibleLayers.waterDepth, rainMm, vehicleType]);
 
-  // 3b. ML Drainage Dataset Layer (22,045 OSM storm drains)
+  // 3b. ML Drainage Dataset Layer (prioritized OSM / BBMP storm drains)
   useEffect(() => {
     const group = drainageGroupRef.current;
     if (!group) return;
@@ -240,21 +249,23 @@ function MapComponent({
     if (!visibleLayers.drainage) return;
 
     let cancelled = false;
-    fetchDrainageLayer(400).then((geojson) => {
+    fetchDrainageLayer(800).then((geojson) => {
       if (cancelled || !geojson?.features) return;
       for (const feat of geojson.features) {
         const coords = (feat.geometry?.coordinates || []).map(([lon, lat]) => [lat, lon]);
         if (coords.length < 2) continue;
-        const silt = feat.properties?.silt_index ?? 0.25;
-        const choke = feat.properties?.is_choke_point;
+        const props = feat.properties || {};
+        const silt = props.silt_fraction ?? props.silt_index ?? 0.25;
+        const choke = Boolean(props.choke_point ?? props.is_choke_point);
         const color = choke || silt >= 0.45 ? "#d93025" : "#0288d1";
         const line = L.polyline(coords, {
           color,
-          weight: feat.properties?.drain_type === "primary" ? 3 : 1.8,
-          opacity: 0.72,
+          weight: props.drain_type === "primary" ? 3.2 : 1.8,
+          opacity: 0.78,
         }).addTo(group);
+        const labelMeta = props.zone || props.drain_id || props.source || "SWD";
         line.bindTooltip(
-          `<b>${feat.properties?.drain_type || "Drain"}</b> • ${feat.properties?.zone || ""}<br/>Cap: ${feat.properties?.capacity_m3s ?? "-"} m³/s • Silt: ${Math.round(silt * 100)}%`,
+          `<b>${props.drain_type || "Drain"}</b> • ${labelMeta}<br/>Cap: ${props.capacity_m3s ?? "-"} m³/s • Silt: ${Math.round(silt * 100)}%${choke ? " • ⚠️ Choke" : ""}`,
           { sticky: true }
         );
       }

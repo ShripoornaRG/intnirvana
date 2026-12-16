@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Search, Navigation, Moon, Sun, CloudRain, ShieldAlert } from "lucide-react";
+import { Search, Navigation, Moon, Sun, CloudRain } from "lucide-react";
 import { BENGALURU_HUBS } from "../data/bengaluruData";
 
 export default function SearchBar({

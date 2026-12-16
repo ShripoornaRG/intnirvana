@@ -1,5 +1,5 @@
 import React from "react";
-import { Phone, Navigation, X, ShieldAlert, HeartPulse } from "lucide-react";
+import { Phone, Navigation, X, HeartPulse } from "lucide-react";
 import { BENGALURU_HOSPITALS } from "../data/bengaluruData";
 
 export default function EmergencyModal({

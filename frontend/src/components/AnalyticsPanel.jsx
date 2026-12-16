@@ -34,22 +34,69 @@ export default function AnalyticsPanel({
 }) {
   const [activeTab, setActiveTab] = useState("moduleA"); // moduleA | moduleC | moduleB | benchmark
   const [hydroData, setHydroData] = useState(null);
+  const [hydroStatus, setHydroStatus] = useState("loading"); // loading | live | offline
   const [drainHealth, setDrainHealth] = useState(null);
   const [liveReports, setLiveReports] = useState([]);
+  const [reportsOffline, setReportsOffline] = useState(false);
   const [benchData, setBenchData] = useState(null);
   const [benchLoading, setBenchLoading] = useState(false);
+  const [benchError, setBenchError] = useState(null);
+
+  const computeLocalHydroFallback = (lat, lon, rain) => {
+    const cn = 84.0;
+    const s = 25400 / cn - 254;
+    const ia = 0.2 * s;
+    const q = rain > ia ? Math.pow(rain - ia, 2) / (rain + 0.8 * s) : 0;
+    const drainCap = 12.5;
+    const excess = Math.max(0, q - drainCap);
+    const meanCm = Number((excess * 0.42 + (rain >= 100 ? 4.5 : 1.5)).toFixed(1));
+    const p95Cm = Number((meanCm * 1.85).toFixed(1));
+    const failProb = (limitCm) => {
+      if (meanCm <= 0.1) return 0;
+      const ratio = meanCm / limitCm;
+      return Math.min(0.99, Math.max(0.01, Number((1 / (1 + Math.exp(-3.2 * (ratio - 1)))).toFixed(2))));
+    };
+    return {
+      cell_id: "LOCAL-EST",
+      zone: `${lat.toFixed(3)}, ${lon.toFixed(3)}`,
+      scs_cn: cn,
+      runoff_mm: Number(q.toFixed(1)),
+      effective_drain_cap_mm_hr: drainCap,
+      fused_mean_depth_cm: meanCm,
+      p95_depth_cm: p95Cm,
+      vehicle_failure_probs: {
+        two_wheeler: failProb(15),
+        car: failProb(25),
+        suv: failProb(40),
+        ambulance: failProb(50),
+      },
+      isOfflineEstimate: true,
+    };
+  };
 
   // Fetch Module A hydrology at startPoint & drainage health
   useEffect(() => {
     if (!startPoint) return;
+    let cancelled = false;
+    setHydroStatus("loading");
     fetchHydrologyPoint({
       lat: startPoint.lat,
       lon: startPoint.lon,
       rainMm,
       vehicleType,
     }).then((res) => {
-      if (res) setHydroData(res);
+      if (cancelled) return;
+      if (res) {
+        setHydroData(res);
+        setHydroStatus("live");
+      } else {
+        setHydroData(computeLocalHydroFallback(startPoint.lat, startPoint.lon, rainMm));
+        setHydroStatus("offline");
+      }
     });
+    return () => {
+      cancelled = true;
+    };
   }, [startPoint, rainMm, vehicleType]);
 
   useEffect(() => {
@@ -57,20 +104,30 @@ export default function AnalyticsPanel({
       if (d) setDrainHealth(d);
     });
     fetchLiveReports().then((r) => {
-      if (r?.reports) setLiveReports(r.reports);
+      if (r?.reports) {
+        setLiveReports(r.reports);
+        setReportsOffline(false);
+      } else {
+        setReportsOffline(true);
+      }
     });
   }, []);
 
   const runBenchmark = async () => {
     if (!startPoint || !endPoint) return;
     setBenchLoading(true);
+    setBenchError(null);
     const res = await fetchBenchmarkComparison({
       origin: startPoint,
       destination: endPoint,
       vehicleType,
       maxFailureProb,
     });
-    setBenchData(res);
+    if (res?.results) {
+      setBenchData(res);
+    } else {
+      setBenchError("Backend benchmark unavailable or timed out. Ensure FastAPI is running on localhost:8000.");
+    }
     setBenchLoading(false);
   };
 
@@ -188,6 +245,21 @@ export default function AnalyticsPanel({
                 D_e ~ LogNormal(μ_ln, σ_ln) &nbsp;|&nbsp; P(D_e &gt; D_safe) = 1 − Φ((ln D_safe − μ_ln)/σ_ln)
               </div>
             </div>
+
+            {hydroStatus === "offline" && (
+              <div
+                style={{
+                  background: "var(--g-amber-subtle)",
+                  color: "var(--g-amber)",
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+              >
+                Backend offline — showing local SCS-CN estimate. Start FastAPI on port 8000 for live ML cell telemetry.
+              </div>
+            )}
 
             {hydroData ? (
               <>
@@ -345,7 +417,7 @@ export default function AnalyticsPanel({
                     .filter(Boolean)
                     .map((r, i) => (
                       <tr key={i} style={{ borderBottom: "1px solid var(--border-color)" }}>
-                        <td style={{ padding: "7px 4px", fontWeight: 600 }}>{r.name.split(" (")[0]}</td>
+                        <td style={{ padding: "7px 4px", fontWeight: 600 }}>{(r.name || "Route").split(" (")[0]}</td>
                         <td style={{ padding: "7px 4px" }}>{r.durationMins}m</td>
                         <td style={{ padding: "7px 4px" }}>{r.cvarMins ?? r.durationMins}m</td>
                         <td style={{ padding: "7px 4px", color: r.riskScore > maxFailureProb * 100 ? "#d93025" : "#1e8e3e", fontWeight: 700 }}>
@@ -411,7 +483,9 @@ export default function AnalyticsPanel({
 
             {liveReports.length === 0 ? (
               <div style={{ fontSize: 12, color: "var(--text-secondary)", padding: 12 }}>
-                No backend reports submitted yet. Use "Report Disruption" to submit one and watch Bayesian credibility update live.
+                {reportsOffline
+                  ? "Backend offline — live Bayesian reports require FastAPI on localhost:8000."
+                  : 'No backend reports submitted yet. Use "Report" to submit one and watch Bayesian credibility update live.'}
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -483,6 +557,20 @@ export default function AnalyticsPanel({
                 <Play size={13} /> {benchLoading ? "Running..." : "Run Benchmark"}
               </button>
             </div>
+
+            {benchError && (
+              <div
+                style={{
+                  fontSize: 12,
+                  color: "#d93025",
+                  padding: 10,
+                  background: "var(--g-red-subtle)",
+                  borderRadius: 8,
+                }}
+              >
+                {benchError}
+              </div>
+            )}
 
             {benchData?.results ? (
               <div style={{ overflowX: "auto" }}>

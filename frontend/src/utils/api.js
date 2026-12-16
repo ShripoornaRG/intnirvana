@@ -43,25 +43,27 @@ export async function fetchSafeRoutes({
       cvar_weight: cvarWeight,
       bayesian_fusion: true,
     }),
-  }, 6000);
+  }, 12000);
 }
 
 export async function fetchLiveWeather() {
-  return requestJson("/live/rainfall", {}, 4000);
+  return requestJson("/live/rainfall", {}, 5000);
 }
 
 export async function fetchHydrologyPoint({ lat, lon, rainMm = 100, vehicleType = "car" }) {
   return requestJson(
-    `/risk/hydrology-depth?lat=${lat}&lon=${lon}&rain_24h_mm=${rainMm}&vehicle_type=${vehicleType}`
+    `/risk/hydrology-depth?lat=${lat}&lon=${lon}&rain_24h_mm=${rainMm}&vehicle_type=${vehicleType}`,
+    {},
+    8000
   );
 }
 
 export async function fetchThresholdsLayer() {
-  return requestJson("/threshold/layer", {}, 5000);
+  return requestJson("/threshold/layer", {}, 15000);
 }
 
-export async function fetchDrainageLayer(limit = 400) {
-  return requestJson(`/drainage/layer?limit=${limit}`, {}, 6000);
+export async function fetchDrainageLayer(limit = 800) {
+  return requestJson(`/drainage/layer?limit=${limit}`, {}, 10000);
 }
 
 export async function fetchDrainageHealth() {
@@ -126,7 +128,7 @@ export async function fetchBenchmarkComparison({
         max_failure_prob: maxFailureProb,
       }),
     },
-    10000
+    25000
   );
 }
 

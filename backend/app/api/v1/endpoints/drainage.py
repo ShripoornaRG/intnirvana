@@ -101,6 +101,10 @@ async def get_drainage_layer(
         bool,
         Query(description="Only include segments with culvert choke-points"),
     ] = False,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=5000, description="Maximum segments to return (prioritizes primary/choke/silted)"),
+    ] = 800,
 ) -> DrainageGeoJSONLayer:
     """
     Return the SWD drainage network as a GeoJSON FeatureCollection
@@ -114,6 +118,7 @@ async def get_drainage_layer(
         drain_type=drain_type,
         min_silt=min_silt,
         choke_only=choke_only,
+        limit=limit,
     )
 
 

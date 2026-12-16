@@ -152,6 +152,7 @@ class DrainageService:
         drain_type: str | None = None,
         min_silt: float | None = None,
         choke_only: bool = False,
+        limit: int | None = None,
     ) -> DrainageGeoJSONLayer:
         """Build a GeoJSON FeatureCollection of LineString drain segments."""
         df = self.segments_df
@@ -165,21 +166,31 @@ class DrainageService:
         if choke_only:
             df = df[df["choke_point"] == 1]
 
+        if limit is not None and len(df) > limit:
+            # Prioritize primary drains, choke points, and highest siltation
+            priority_map = {"primary": 0, "secondary": 1, "tertiary": 2}
+            df = df.assign(
+                _p=df["drain_type"].map(priority_map).fillna(3),
+                _c=-df["choke_point"].fillna(0),
+                _s=-df["silt_fraction"].fillna(0.0),
+            ).sort_values(["_p", "_c", "_s"]).head(limit).drop(columns=["_p", "_c", "_s"])
+
         features = []
-        for _, row in df.iterrows():
-            start_lat = float(row.get("start_lat", 0.0))
-            start_lon = float(row.get("start_lon", 0.0))
-            end_lat = float(row.get("end_lat", 0.0))
-            end_lon = float(row.get("end_lon", 0.0))
-            silt = float(row.get("silt_fraction", 0.3))
-            cap = float(row.get("capacity_m3s", 0.0))
-            design_cap = float(row.get("design_capacity_m3s", 1.0))
+        for row in df.itertuples(index=False):
+            start_lat = float(getattr(row, "start_lat", 0.0) or 0.0)
+            start_lon = float(getattr(row, "start_lon", 0.0) or 0.0)
+            end_lat = float(getattr(row, "end_lat", 0.0) or 0.0)
+            end_lon = float(getattr(row, "end_lon", 0.0) or 0.0)
+            silt = float(getattr(row, "silt_fraction", 0.3) or 0.0)
+            cap = float(getattr(row, "capacity_m3s", 0.0) or 0.0)
+            design_cap = float(getattr(row, "design_capacity_m3s", 1.0) or 1.0)
             utilisation = round(cap / max(design_cap, 0.001), 3)
+            seg_id = str(getattr(row, "segment_id", ""))
 
             features.append(
                 {
                     "type": "Feature",
-                    "id": str(row.get("segment_id", "")),
+                    "id": seg_id,
                     "geometry": {
                         "type": "LineString",
                         "coordinates": [
@@ -188,23 +199,23 @@ class DrainageService:
                         ],
                     },
                     "properties": {
-                        "segment_id": str(row.get("segment_id", "")),
-                        "drain_id": str(row.get("drain_id", "")),
-                        "drain_type": str(row.get("drain_type", "tertiary")),
-                        "length_km": float(row.get("length_km", 0.0)),
-                        "width_m": float(row.get("width_m", 1.0)),
-                        "depth_m": float(row.get("depth_m", 0.5)),
-                        "lined": int(row.get("lined", 0)),
+                        "segment_id": seg_id,
+                        "drain_id": str(getattr(row, "drain_id", "")),
+                        "drain_type": str(getattr(row, "drain_type", "tertiary")),
+                        "length_km": float(getattr(row, "length_km", 0.0) or 0.0),
+                        "width_m": float(getattr(row, "width_m", 1.0) or 1.0),
+                        "depth_m": float(getattr(row, "depth_m", 0.5) or 0.5),
+                        "lined": int(getattr(row, "lined", 0) or 0),
                         "silt_fraction": round(silt, 3),
                         "silt_risk": "high" if silt > 0.5 else ("medium" if silt > 0.3 else "low"),
-                        "years_since_desilting": float(row.get("years_since_desilting", 4.0)),
-                        "encroached": int(row.get("encroached", 0)),
-                        "culverts": int(row.get("culverts", 0)),
-                        "choke_point": int(row.get("choke_point", 0)),
+                        "years_since_desilting": float(getattr(row, "years_since_desilting", 4.0) or 4.0),
+                        "encroached": int(getattr(row, "encroached", 0) or 0),
+                        "culverts": int(getattr(row, "culverts", 0) or 0),
+                        "choke_point": int(getattr(row, "choke_point", 0) or 0),
                         "capacity_m3s": round(cap, 3),
                         "design_capacity_m3s": round(design_cap, 3),
                         "capacity_utilisation": utilisation,
-                        "source": str(row.get("source", "simulated")),
+                        "source": str(getattr(row, "source", "simulated")),
                     },
                 }
             )

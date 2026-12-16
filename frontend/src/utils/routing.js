@@ -156,7 +156,7 @@ export async function fetchOSRMRoute(startLat, startLon, endLat, endLon) {
       coordinates: coords,
       steps,
     };
-  } catch (err) {
+  } catch {
     return null;
   }
 }
@@ -292,7 +292,6 @@ function generateStepsFromEdges(edges) {
   for (let i = 0; i < edges.length; i++) {
     const edge = edges[i];
     const uHub = hubsMap[edge.u];
-    const vHub = hubsMap[edge.v];
 
     let maneuver = "turn";
     let modifier = "straight";

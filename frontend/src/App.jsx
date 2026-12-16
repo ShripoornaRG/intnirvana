@@ -13,7 +13,6 @@ import {
 } from "./data/bengaluruData";
 import {
   computeRoutes,
-  findNearestHub,
   calculateBearing,
   VEHICLE_LABELS,
 } from "./utils/routing";
