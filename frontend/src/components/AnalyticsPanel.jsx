@@ -4,17 +4,12 @@ import {
   BarChart3,
   Droplets,
   Route,
-  ShieldCheck,
-  ThumbsDown,
-  ThumbsUp,
   X,
   Play,
 } from "lucide-react";
 import {
   fetchHydrologyPoint,
   fetchBenchmarkComparison,
-  fetchLiveReports,
-  verifyFieldReport,
   fetchDrainageHealth,
 } from "../utils/api";
 import { VEHICLE_LABELS } from "../utils/routing";
@@ -32,12 +27,10 @@ export default function AnalyticsPanel({
   selectedRouteType,
   onClose,
 }) {
-  const [activeTab, setActiveTab] = useState("moduleA"); // moduleA | moduleC | moduleB | benchmark
+  const [activeTab, setActiveTab] = useState("moduleA"); // moduleA | moduleC | benchmark
   const [hydroData, setHydroData] = useState(null);
   const [hydroStatus, setHydroStatus] = useState("loading"); // loading | live | offline
   const [drainHealth, setDrainHealth] = useState(null);
-  const [liveReports, setLiveReports] = useState([]);
-  const [reportsOffline, setReportsOffline] = useState(false);
   const [benchData, setBenchData] = useState(null);
   const [benchLoading, setBenchLoading] = useState(false);
   const [benchError, setBenchError] = useState(null);
@@ -103,14 +96,6 @@ export default function AnalyticsPanel({
     fetchDrainageHealth().then((d) => {
       if (d) setDrainHealth(d);
     });
-    fetchLiveReports().then((r) => {
-      if (r?.reports) {
-        setLiveReports(r.reports);
-        setReportsOffline(false);
-      } else {
-        setReportsOffline(true);
-      }
-    });
   }, []);
 
   const runBenchmark = async () => {
@@ -141,7 +126,6 @@ export default function AnalyticsPanel({
   const tabs = [
     { id: "moduleA", label: "Module A: Hydrology", icon: Droplets },
     { id: "moduleC", label: "Module C: CVaR", icon: Route },
-    { id: "moduleB", label: "Module B: Bayesian", icon: ShieldCheck },
     { id: "benchmark", label: "Benchmark", icon: BarChart3 },
   ];
 
@@ -177,7 +161,7 @@ export default function AnalyticsPanel({
           <div>
             <b style={{ fontSize: 15 }}>NIRVANA 2.0 Mathematical Console</b>
             <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-              Live Telemetry • SCS-CN + Chance-Constrained CVaR + Bayesian Fusion
+              Live Telemetry • SCS-CN + Chance-Constrained CVaR
             </div>
           </div>
         </div>
@@ -190,7 +174,7 @@ export default function AnalyticsPanel({
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(4, 1fr)",
+          gridTemplateColumns: "repeat(3, 1fr)",
           borderBottom: "1px solid var(--border-color)",
           background: "var(--bg-surface)",
         }}
@@ -461,92 +445,7 @@ export default function AnalyticsPanel({
           </>
         )}
 
-        {/* TAB 3: MODULE B */}
-        {activeTab === "moduleB" && (
-          <>
-            <div
-              style={{
-                background: "var(--bg-elevated)",
-                padding: 12,
-                borderRadius: 10,
-                border: "1px solid var(--border-color)",
-                fontSize: 12,
-              }}
-            >
-              <b>Beta-Binomial Credibility & Half-Life Decay</b>
-              <div style={{ fontFamily: "monospace", fontSize: 11, marginTop: 6, color: "var(--g-blue)" }}>
-                α(t) = α_0 + Σ w_k·exp(−λΔt) &nbsp;|&nbsp; c(t) = α(t)/(α(t)+β(t))
-                <br />
-                μ_post = (1 − c(t))·μ_prior + c(t)·d_report &nbsp;(t_½ = 4.0h)
-              </div>
-            </div>
-
-            {liveReports.length === 0 ? (
-              <div style={{ fontSize: 12, color: "var(--text-secondary)", padding: 12 }}>
-                {reportsOffline
-                  ? "Backend offline — live Bayesian reports require FastAPI on localhost:8000."
-                  : 'No backend reports submitted yet. Use "Report" to submit one and watch Bayesian credibility update live.'}
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {liveReports.slice(0, 10).map((rep) => (
-                  <div
-                    key={rep.report_id}
-                    style={{
-                      padding: 10,
-                      borderRadius: 8,
-                      border: "1px solid var(--border-color)",
-                      background: "var(--bg-elevated)",
-                      fontSize: 12,
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
-                      <b>{rep.zone || "Bengaluru"} • {rep.depth_cm} cm</b>
-                      <span style={{ color: "var(--g-blue)", fontWeight: 700 }}>
-                        c(t) = {Math.round((rep.credibility_score || 0.5) * 100)}%
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
-                      {rep.notes || "Field waterlogging"} • ML Agree: {rep.model_agreement ? "Yes" : "No"} • Weight: {rep.effective_weight}
-                    </div>
-                    <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                      <button
-                        className="chip"
-                        style={{ height: 26, fontSize: 11, padding: "0 10px" }}
-                        onClick={async () => {
-                          const upd = await verifyFieldReport(rep.report_id, "confirm");
-                          if (upd) {
-                            setLiveReports((prev) =>
-                              prev.map((x) => (x.report_id === upd.report_id ? upd : x))
-                            );
-                          }
-                        }}
-                      >
-                        <ThumbsUp size={11} /> Confirm ({rep.upvotes})
-                      </button>
-                      <button
-                        className="chip"
-                        style={{ height: 26, fontSize: 11, padding: "0 10px" }}
-                        onClick={async () => {
-                          const upd = await verifyFieldReport(rep.report_id, "dispute");
-                          if (upd) {
-                            setLiveReports((prev) =>
-                              prev.map((x) => (x.report_id === upd.report_id ? upd : x))
-                            );
-                          }
-                        }}
-                      >
-                        <ThumbsDown size={11} /> Dispute ({rep.disputes})
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
-        )}
-
-        {/* TAB 4: BENCHMARK */}
+        {/* TAB 3: BENCHMARK */}
         {activeTab === "benchmark" && (
           <>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>

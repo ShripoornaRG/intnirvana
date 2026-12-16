@@ -3,7 +3,6 @@ import "./App.css";
 import MapComponent from "./components/MapComponent";
 import NavigationOverlay from "./components/NavigationOverlay";
 import EmergencyModal from "./components/EmergencyModal";
-import IncidentReportModal from "./components/IncidentReportModal";
 import LayersModal from "./components/LayersModal";
 import AnalyticsPanel from "./components/AnalyticsPanel";
 import {
@@ -20,7 +19,6 @@ import { fetchLiveWeather } from "./utils/api";
 import {
   ArrowUpDown,
   Activity,
-  AlertTriangle,
   CloudRain,
   Crosshair,
   Eye,
@@ -72,7 +70,6 @@ export default function App() {
 
   // Modals & Drawers
   const [showEmergency, setShowEmergency] = useState(false);
-  const [showIncidentModal, setShowIncidentModal] = useState(false);
   const [showLayersModal, setShowLayersModal] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
 
@@ -82,7 +79,7 @@ export default function App() {
     thresholds: false,
     hotspots: true,
     hospitals: true,
-    incidents: true,
+    incidents: false,
     lakes: true,
   });
 
@@ -559,9 +556,6 @@ export default function App() {
           <button className="dock-btn sos" onClick={() => setShowEmergency(true)}>
             <HeartPulse size={15} /> Emergency
           </button>
-          <button className="dock-btn" onClick={() => setShowIncidentModal(true)}>
-            <AlertTriangle size={15} color="var(--g-amber)" /> Report
-          </button>
           <button
             className={`dock-btn ${visibleLayers.waterDepth ? "active" : ""}`}
             onClick={() => setVisibleLayers((p) => ({ ...p, waterDepth: !p.waterDepth }))}
@@ -626,34 +620,6 @@ export default function App() {
           userLocation={userLocation}
           onSelectHospital={handleSelectHospital}
           onClose={() => setShowEmergency(false)}
-        />
-      )}
-
-      {showIncidentModal && (
-        <IncidentReportModal
-          userLocation={userLocation}
-          incidents={incidents}
-          rainMm={rainMm}
-          onAddIncident={(rep) => setIncidents((p) => [rep, ...p])}
-          onUpvoteIncident={(id) =>
-            setIncidents((p) =>
-              p.map((inc) =>
-                inc.id === id
-                  ? { ...inc, upvotes: inc.upvotes + 1, credibilityScore: Math.min(0.99, (inc.credibilityScore ?? 0.65) + 0.08) }
-                  : inc
-              )
-            )
-          }
-          onDisputeIncident={(id) =>
-            setIncidents((p) =>
-              p.map((inc) =>
-                inc.id === id
-                  ? { ...inc, disputes: (inc.disputes || 0) + 1, credibilityScore: Math.max(0.15, (inc.credibilityScore ?? 0.65) - 0.14) }
-                  : inc
-              )
-            )
-          }
-          onClose={() => setShowIncidentModal(false)}
         />
       )}
 

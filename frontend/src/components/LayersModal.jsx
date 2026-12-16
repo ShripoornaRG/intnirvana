@@ -8,7 +8,6 @@ export default function LayersModal({ visibleLayers, onToggleLayer, onClose }) {
     { key: "thresholds", label: "Rain Thresholds", desc: "Critical rain mm per zone", icon: "🌧️" },
     { key: "hotspots", label: "Flood Hotspots", desc: "Waterlogged underpasses & choke points", icon: "⚠️" },
     { key: "hospitals", label: "Emergency Hospitals", desc: "16 major trauma & medical centers", icon: "🏥" },
-    { key: "incidents", label: "Crowdsourced Reports", desc: "Citizen reports with Bayesian trust", icon: "🚧" },
     { key: "lakes", label: "Lakes & Water Bodies", desc: "Bellandur, Varthur, Hebbal basins", icon: "💧" },
   ];
 

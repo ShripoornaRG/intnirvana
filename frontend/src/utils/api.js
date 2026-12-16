@@ -41,7 +41,7 @@ export async function fetchSafeRoutes({
       antecedent_3day_mm: antecedentMm,
       max_failure_prob: maxFailureProb,
       cvar_weight: cvarWeight,
-      bayesian_fusion: true,
+      bayesian_fusion: false,
     }),
   }, 12000);
 }
