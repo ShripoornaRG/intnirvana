@@ -439,6 +439,7 @@ class HydrologyService:
             "max_depth_cm": round(float(np.max(depths)), 2) if depths else 0.0,
             "mean_fail_prob": round(float(np.mean(fail_probs)), 4) if fail_probs else 0.0,
             "top_cells": cells_out[:30],
+            "cells": cells_out,
         }
 
 

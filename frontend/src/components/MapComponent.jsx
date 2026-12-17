@@ -219,16 +219,21 @@ function MapComponent({
 
     let cancelled = false;
     fetchCityHydrology({ rainMm, vehicleType }).then((res) => {
-      if (cancelled || !res?.top_cells) return;
-      for (const cell of res.top_cells) {
+      const cells = res?.cells || res?.top_cells;
+      if (cancelled || !cells) return;
+      for (const cell of cells) {
         const d = cell.fused_mean_depth_cm || 0;
-        const color = d >= 25 ? "#d93025" : d >= 12 ? "#f29900" : "#1a73e8";
+        const color =
+          d >= 25 ? "#d93025" : d >= 12 ? "#f29900" : d >= 4 ? "#1a73e8" : "#34a853";
+        const fillOpacity =
+          d >= 25 ? 0.34 : d >= 12 ? 0.24 : d >= 4 ? 0.16 : 0.08;
         const circle = L.circle([cell.lat, cell.lon], {
           radius: 520,
           color,
-          weight: 1,
+          weight: d >= 12 ? 1 : 0.5,
+          opacity: d >= 12 ? 0.65 : 0.3,
           fillColor: color,
-          fillOpacity: d >= 25 ? 0.30 : 0.18,
+          fillOpacity,
         }).addTo(group);
         circle.bindTooltip(
           `<b>${cell.zone}</b> (${cell.cell_id})<br/>💧 Est. Water: <b>${d} cm</b> (p95: ${cell.p95_depth_cm} cm)<br/>Unsafe prob: ${Math.round((cell.fail_prob || 0) * 100)}%`,
@@ -490,19 +495,37 @@ function MapComponent({
       if (cancelled || !geojson?.features) return;
       for (const feat of geojson.features) {
         const band = feat.properties?.vulnerability_band || "Low";
-        if (band === "Very Low" || band === "Low") continue; // Highlight vulnerable cells cleanly
         const coords = (feat.geometry?.coordinates?.[0] || []).map(([lon, lat]) => [lat, lon]);
         if (coords.length < 3) continue;
         const fill =
-          band === "Critical" ? "#d93025" : band === "High" ? "#f29900" : "#fbbc04";
+          band === "Critical"
+            ? "#d93025"
+            : band === "High"
+            ? "#f29900"
+            : band === "Medium"
+            ? "#fbbc04"
+            : band === "Low"
+            ? "#1a73e8"
+            : "#1e8e3e";
+        const fillOpacity =
+          band === "Critical"
+            ? 0.34
+            : band === "High"
+            ? 0.26
+            : band === "Medium"
+            ? 0.20
+            : band === "Low"
+            ? 0.12
+            : 0.07;
         const poly = L.polygon(coords, {
           color: fill,
-          weight: 0.7,
+          weight: 0.6,
+          opacity: 0.55,
           fillColor: fill,
-          fillOpacity: band === "Critical" ? 0.28 : 0.18,
+          fillOpacity,
         }).addTo(group);
         poly.bindTooltip(
-          `<b>${feat.properties.zone}</b> (${feat.properties.cell_id})<br/>Floods above <b>${feat.properties.threshold_rain_mm} mm</b> rain<br/>Drain cap: ${feat.properties.effective_capacity_mm_hr} mm/hr`,
+          `<b>${feat.properties.zone}</b> (${feat.properties.cell_id}) • ${band}<br/>Floods above <b>${feat.properties.threshold_rain_mm} mm</b> rain<br/>Drain cap: ${feat.properties.effective_capacity_mm_hr} mm/hr`,
           { sticky: true }
         );
       }

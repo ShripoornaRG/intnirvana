@@ -74,7 +74,7 @@ export async function fetchCityHydrology({ rainMm = 100, vehicleType = "car" } =
   return requestJson(
     `/risk/hydrology-depth?rain_24h_mm=${rainMm}&vehicle_type=${vehicleType}`,
     {},
-    6000
+    10000
   );
 }
 

@@ -187,19 +187,22 @@ class ThresholdService:
         band_counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0, "Very Low": 0}
         threshold_vals: list[float] = []
 
-        for _, row in df.iterrows():
-            lat = float(row["lat"])
-            lon = float(row["lon"])
-            t_mm = round(float(row["threshold_rain_mm"]), 1)
+        for row in df.itertuples(index=False):
+            lat = float(row.lat)
+            lon = float(row.lon)
+            t_mm = round(float(row.threshold_rain_mm), 1)
             margin = round(t_mm - MONSOON_90TH_MM, 1)
             band = _vulnerability_band(t_mm)
             band_counts[band] += 1
             threshold_vals.append(t_mm)
 
-            drain_cap = float(row.get("drain_capacity_mm_hr", 6.0))
-            silt = float(row.get("drain_silt_index", 0.5))
+            drain_cap = float(getattr(row, "drain_capacity_mm_hr", 6.0) or 6.0)
+            silt = float(getattr(row, "drain_silt_index", 0.5) or 0.5)
             eff_cap = round(drain_cap * (1.0 - 0.45 * silt), 2)
-            cid = str(row["cell_id"])
+            cid = str(row.cell_id)
+            zone_val = str(getattr(row, "zone", "Central") or "Central")
+            pop_val = round(float(getattr(row, "pop_density_per_km2", 0.0) or 0.0), 1)
+            hosp_val = round(float(getattr(row, "dist_hospital_km", 0.0) or 0.0), 2)
 
             features.append(
                 {
@@ -211,15 +214,15 @@ class ThresholdService:
                     },
                     "properties": {
                         "cell_id": cid,
-                        "zone": str(row.get("zone", "Central")),
+                        "zone": zone_val,
                         "threshold_rain_mm": t_mm,
                         "safety_margin_mm": margin,
                         "vulnerability_band": band,
                         "effective_capacity_mm_hr": eff_cap,
                         "drain_capacity_mm_hr": round(drain_cap, 2),
                         "drain_silt_index": round(silt, 3),
-                        "pop_density_per_km2": round(float(row.get("pop_density_per_km2", 0.0)), 1),
-                        "dist_hospital_km": round(float(row.get("dist_hospital_km", 0.0)), 2),
+                        "pop_density_per_km2": pop_val,
+                        "dist_hospital_km": hosp_val,
                     },
                 }
             )
