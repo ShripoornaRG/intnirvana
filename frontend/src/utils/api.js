@@ -5,13 +5,14 @@ async function requestJson(path, options = {}, timeoutMs = 4500) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const headers = {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers || {}),
+    };
     const res = await fetch(`${API_BASE}${path}`, {
       ...options,
       signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.headers || {}),
-      },
+      headers,
     });
     if (!res.ok) return null;
     return await res.json();
@@ -54,7 +55,7 @@ export async function fetchHydrologyPoint({ lat, lon, rainMm = 100, vehicleType 
   return requestJson(
     `/risk/hydrology-depth?lat=${lat}&lon=${lon}&rain_24h_mm=${rainMm}&vehicle_type=${vehicleType}`,
     {},
-    8000
+    15000
   );
 }
 

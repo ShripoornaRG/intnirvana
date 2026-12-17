@@ -24,7 +24,7 @@ router = APIRouter()
     response_model=ThresholdLayerResponse,
     summary="GeoJSON layer of per-cell flood rainfall thresholds",
 )
-async def get_threshold_layer(
+def get_threshold_layer(
     zone: Annotated[
         str | None,
         Query(description="Optional BBMP zone filter (e.g. 'Mahadevapura')"),
@@ -48,7 +48,7 @@ async def get_threshold_layer(
     response_model=CapacityLayerResponse,
     summary="GeoJSON layer of per-cell composite drainage capacity",
 )
-async def get_capacity_layer(
+def get_capacity_layer(
     zone: Annotated[
         str | None,
         Query(description="Optional BBMP zone filter"),
@@ -66,7 +66,7 @@ async def get_capacity_layer(
     "/summary",
     summary="Merged threshold & capacity summary with top 20 critical cells",
 )
-async def get_threshold_summary() -> dict[str, Any]:
+def get_threshold_summary() -> dict[str, Any]:
     """
     Return city-wide threshold and capacity statistics, the 20 most vulnerable
     cells (lowest rainfall threshold), and a zone-by-zone breakdown.

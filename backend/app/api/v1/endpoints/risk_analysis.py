@@ -162,7 +162,7 @@ async def get_return_period(
     "/hydrology-depth",
     summary="Probabilistic SCS-CN ponding depth & vehicle passability (Module A)",
 )
-async def get_hydrology_depth(
+def get_hydrology_depth(
     lat: Annotated[float | None, Query(ge=-90, le=90, description="Optional point latitude")] = None,
     lon: Annotated[float | None, Query(ge=-180, le=180, description="Optional point longitude")] = None,
     rain_24h_mm: Annotated[float, Query(ge=0.0, le=500.0)] = 100.0,
