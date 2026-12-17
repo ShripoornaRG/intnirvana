@@ -19,6 +19,7 @@ import { fetchLiveWeather } from "./utils/api";
 import {
   ArrowUpDown,
   Activity,
+  AlertTriangle,
   CloudRain,
   Crosshair,
   Eye,
